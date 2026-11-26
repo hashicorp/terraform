@@ -5,6 +5,7 @@ package ssh
 
 import (
 	"bytes"
+	"crypto/fips140"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -358,6 +359,58 @@ func buildSSHClientConfig(opts sshClientConfigOpts) (*ssh.ClientConfig, error) {
 	conf := &ssh.ClientConfig{
 		HostKeyCallback: hkCallback,
 		User:            opts.user,
+	}
+
+	if fips140.Enabled() {
+		conf.KeyExchanges = []string{
+			// EXCLUDE ssh.KeyExchangeMLKEM768X25519
+			// which is hybrid KEM (approved under SP 800-56C Rev. 2), but calls ecdh.X25519()
+			// EXCLUDE ssh.KeyExchangeCurve25519
+			// which is standalone X25519 ECDH - not approved under SP 800-56A Rev. 3
+			ssh.KeyExchangeECDHP256,
+			ssh.KeyExchangeECDHP384,
+			ssh.KeyExchangeECDHP521,
+			// EXCLUDE ssh.KeyExchangeDH14SHA256, ssh.KeyExchangeDH16SHA512, ssh.KeyExchangeDHGEXSHA256
+			// Go’s FIPS module has no FFDHE implementation
+		}
+		conf.Ciphers = []string{
+			// EXCLUDE ssh.CipherAES128GCM, ssh.CipherAES256GCM,
+			// uses cipher.NewGCM with external IVs instead of internal NewGCMForSSH,
+			// which violates FIPS 140-3 IG C.H
+			// EXCLUDE ssh.CipherChaCha20Poly1305 (Non-NIST primitive)
+			ssh.CipherAES128CTR,
+			ssh.CipherAES192CTR,
+			ssh.CipherAES256CTR,
+		}
+		conf.MACs = []string{
+			ssh.HMACSHA256ETM,
+			ssh.HMACSHA512ETM,
+			ssh.HMACSHA256,
+			ssh.HMACSHA512,
+			// EXCLUDE ssh.HMACSHA1
+			// which is permitted by SP 800-131A Rev. 2
+			// but still problematic due to SHA1
+		}
+		conf.HostKeyAlgorithms = []string{
+			// EXCLUDE ssh.CertAlgoRSASHA256v01, ssh.CertAlgoRSASHA512v01
+			// which are approved only for RSA>=2048
+			ssh.CertAlgoECDSA256v01,
+			ssh.CertAlgoECDSA384v01,
+			ssh.CertAlgoECDSA521v01,
+			ssh.CertAlgoED25519v01,
+			// EXCLUDE ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSASHA512
+			// which are approved only for RSA>=2048
+			ssh.KeyAlgoECDSA256,
+			ssh.KeyAlgoECDSA384,
+			ssh.KeyAlgoECDSA521,
+			ssh.KeyAlgoED25519,
+			ssh.CertAlgoMLDSA44v01Go,
+			ssh.CertAlgoMLDSA65v01Go,
+			ssh.CertAlgoMLDSA87v01Go,
+			ssh.KeyAlgoMLDSA44,
+			ssh.KeyAlgoMLDSA65,
+			ssh.KeyAlgoMLDSA87,
+		}
 	}
 
 	if opts.privateKey != "" {
