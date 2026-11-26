@@ -309,8 +309,7 @@ func TestHostKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unable to parse private key: %v", err)
 	}
-	pubKey := fmt.Sprintf("ssh-rsa %s", base64.StdEncoding.EncodeToString(signer.PublicKey().Marshal()))
-
+	pubKey := fmt.Sprintf("%s %s", signer.PublicKey().Type(), base64.StdEncoding.EncodeToString(signer.PublicKey().Marshal()))
 	address := newMockLineServer(t, nil, testPublicKey(t))
 	host, p, _ := net.SplitHostPort(address)
 	port, _ := strconv.Atoi(p)
