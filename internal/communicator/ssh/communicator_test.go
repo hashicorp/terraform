@@ -29,35 +29,6 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// private key for mock server
-const testServerPrivateKey = `-----BEGIN RSA PRIVATE KEY-----
-MIIEpAIBAAKCAQEA19lGVsTqIT5iiNYRgnoY1CwkbETW5cq+Rzk5v/kTlf31XpSU
-70HVWkbTERECjaYdXM2gGcbb+sxpq6GtXf1M3kVomycqhxwhPv4Cr6Xp4WT/jkFx
-9z+FFzpeodGJWjOH6L2H5uX1Cvr9EDdQp9t9/J32/qBFntY8GwoUI/y/1MSTmMiF
-tupdMODN064vd3gyMKTwrlQ8tZM6aYuyOPsutLlUY7M5x5FwMDYvnPDSeyT/Iw0z
-s3B+NCyqeeMd2T7YzQFnRATj0M7rM5LoSs7DVqVriOEABssFyLj31PboaoLhOKgc
-qoM9khkNzr7FHVvi+DhYM2jD0DwvqZLN6NmnLwIDAQABAoIBAQCGVj+kuSFOV1lT
-+IclQYA6bM6uY5mroqcSBNegVxCNhWU03BxlW//BE9tA/+kq53vWylMeN9mpGZea
-riEMIh25KFGWXqXlOOioH8bkMsqA8S7sBmc7jljyv+0toQ9vCCtJ+sueNPhxQQxH
-D2YvUjfzBQ04I9+wn30BByDJ1QA/FoPsunxIOUCcRBE/7jxuLYcpR+JvEF68yYIh
-atXRld4W4in7T65YDR8jK1Uj9XAcNeDYNpT/M6oFLx1aPIlkG86aCWRO19S1jLPT
-b1ZAKHHxPMCVkSYW0RqvIgLXQOR62D0Zne6/2wtzJkk5UCjkSQ2z7ZzJpMkWgDgN
-ifCULFPBAoGBAPoMZ5q1w+zB+knXUD33n1J+niN6TZHJulpf2w5zsW+m2K6Zn62M
-MXndXlVAHtk6p02q9kxHdgov34Uo8VpuNjbS1+abGFTI8NZgFo+bsDxJdItemwC4
-KJ7L1iz39hRN/ZylMRLz5uTYRGddCkeIHhiG2h7zohH/MaYzUacXEEy3AoGBANz8
-e/msleB+iXC0cXKwds26N4hyMdAFE5qAqJXvV3S2W8JZnmU+sS7vPAWMYPlERPk1
-D8Q2eXqdPIkAWBhrx4RxD7rNc5qFNcQWEhCIxC9fccluH1y5g2M+4jpMX2CT8Uv+
-3z+NoJ5uDTXZTnLCfoZzgZ4nCZVZ+6iU5U1+YXFJAoGBANLPpIV920n/nJmmquMj
-orI1R/QXR9Cy56cMC65agezlGOfTYxk5Cfl5Ve+/2IJCfgzwJyjWUsFx7RviEeGw
-64o7JoUom1HX+5xxdHPsyZ96OoTJ5RqtKKoApnhRMamau0fWydH1yeOEJd+TRHhc
-XStGfhz8QNa1dVFvENczja1vAoGABGWhsd4VPVpHMc7lUvrf4kgKQtTC2PjA4xoc
-QJ96hf/642sVE76jl+N6tkGMzGjnVm4P2j+bOy1VvwQavKGoXqJBRd5Apppv727g
-/SM7hBXKFc/zH80xKBBgP/i1DR7kdjakCoeu4ngeGywvu2jTS6mQsqzkK+yWbUxJ
-I7mYBsECgYB/KNXlTEpXtz/kwWCHFSYA8U74l7zZbVD8ul0e56JDK+lLcJ0tJffk
-gqnBycHj6AhEycjda75cs+0zybZvN4x65KZHOGW/O/7OAWEcZP5TPb3zf9ned3Hl
-NsZoFj52ponUM6+99A2CmezFCN16c4mbA//luWF+k3VVqR6BpkrhKw==
------END RSA PRIVATE KEY-----`
-
 // this cert was signed by the key from testCAPublicKey
 const testServerHostCert = `ssh-rsa-cert-v01@openssh.com AAAAHHNzaC1yc2EtY2VydC12MDFAb3BlbnNzaC5jb20AAAAgvQ3Bs1ex7277b9q6I0fNaWsVEC16f+LcT8RLPSVMEVMAAAADAQABAAABAQDX2UZWxOohPmKI1hGCehjULCRsRNblyr5HOTm/+ROV/fVelJTvQdVaRtMREQKNph1czaAZxtv6zGmroa1d/UzeRWibJyqHHCE+/gKvpenhZP+OQXH3P4UXOl6h0YlaM4fovYfm5fUK+v0QN1Cn2338nfb+oEWe1jwbChQj/L/UxJOYyIW26l0w4M3Tri93eDIwpPCuVDy1kzppi7I4+y60uVRjsznHkXAwNi+c8NJ7JP8jDTOzcH40LKp54x3ZPtjNAWdEBOPQzuszkuhKzsNWpWuI4QAGywXIuPfU9uhqguE4qByqgz2SGQ3OvsUdW+L4OFgzaMPQPC+pks3o2acvAAAAAAAAAAAAAAACAAAAB2NhLXRlc3QAAAANAAAACTEyNy4wLjAuMQAAAABag0jkAAAAAHDcHtAAAAAAAAAAAAAAAAAAAAEXAAAAB3NzaC1yc2EAAAADAQABAAABAQCrozyZIhdEvalCn+eSzHH94cO9ykiywA13ntWI7mJcHBwYTeCYWG8E9zGXyp2iDOjCGudM0Tdt8o0OofKChk9Z/qiUN0G8y1kmaXBlBM3qA5R9NPpvMYMNkYLfX6ivtZCnqrsbzaoqN2Oc/7H2StHzJWh/XCGu9otQZA6vdv1oSmAsZOjw/xIGaGQqDUaLq21J280PP1qSbdJHf76iSHE+TWe3YpqV946JWM5tCh0DykZ10VznvxYpUjzhr07IN3tVKxOXbPnnU7lX6IaLIWgfzLqwSyheeux05c3JLF9iF4sFu8ou4hwQz1iuUTU1jxgwZP0w/bkXgFFs0949lW81AAABDwAAAAdzc2gtcnNhAAABAEyoiVkZ5z79nh3WSU5mU2U7e2BItnnEqsJIm9EN+35uG0yORSXmQoaa9mtli7G3r79tyqEJd/C95EdNvU/9TjaoDcbH8OHP+Ue9XSfUzBuQ6bGSXe6mlZlO7QJ1cIyWphFP3MkrweDSiJ+SpeXzLzZkiJ7zKv5czhBEyG/MujFgvikotL+eUNG42y2cgsesXSjENSBS3l11q55a+RM2QKt3W32im8CsSxrH6Mz6p4JXQNgsVvZRknLxNlWXULFB2HLTunPKzJNMTf6xZf66oivSBAXVIdNKhlVpAQ3dT/dW5K6J4aQF/hjWByyLprFwZ16cPDqvtalnTCpbRYelNbw=`
 
@@ -71,7 +42,7 @@ func newMockLineServer(t *testing.T, signer ssh.Signer, pubKey string) string {
 
 	var err error
 	if signer == nil {
-		signer, err = ssh.ParsePrivateKey([]byte(testServerPrivateKey))
+		signer, err = ssh.ParsePrivateKey(testPrivateKey(t))
 		if err != nil {
 			t.Fatalf("unable to parse private key: %s", err)
 		}
@@ -139,7 +110,7 @@ func newMockLineServer(t *testing.T, signer ssh.Signer, pubKey string) string {
 }
 
 func TestNew_Invalid(t *testing.T) {
-	address := newMockLineServer(t, nil, testClientPublicKey)
+	address := newMockLineServer(t, nil, testPublicKey(t))
 	parts := strings.Split(address, ":")
 
 	v := cty.ObjectVal(map[string]cty.Value{
@@ -178,7 +149,7 @@ func TestNew_InvalidHost(t *testing.T) {
 }
 
 func TestStart(t *testing.T) {
-	address := newMockLineServer(t, nil, testClientPublicKey)
+	address := newMockLineServer(t, nil, testPublicKey(t))
 	parts := strings.Split(address, ":")
 
 	v := cty.ObjectVal(map[string]cty.Value{
@@ -213,7 +184,7 @@ func TestKeepAlives(t *testing.T) {
 	keepAliveInterval = 250 * time.Millisecond
 	defer func() { keepAliveInterval = ivl }()
 
-	address := newMockLineServer(t, nil, testClientPublicKey)
+	address := newMockLineServer(t, nil, testPublicKey(t))
 	parts := strings.Split(address, ":")
 
 	v := cty.ObjectVal(map[string]cty.Value{
@@ -259,7 +230,7 @@ func TestFailedKeepAlives(t *testing.T) {
 		maxKeepAliveDelay = del
 	}()
 
-	address := newMockLineServer(t, nil, testClientPublicKey)
+	address := newMockLineServer(t, nil, testPublicKey(t))
 	parts := strings.Split(address, ":")
 
 	v := cty.ObjectVal(map[string]cty.Value{
@@ -291,7 +262,7 @@ func TestFailedKeepAlives(t *testing.T) {
 }
 
 func TestLostConnection(t *testing.T) {
-	address := newMockLineServer(t, nil, testClientPublicKey)
+	address := newMockLineServer(t, nil, testPublicKey(t))
 	parts := strings.Split(address, ":")
 
 	v := cty.ObjectVal(map[string]cty.Value{
@@ -334,13 +305,13 @@ func TestLostConnection(t *testing.T) {
 
 func TestHostKey(t *testing.T) {
 	// get the server's public key
-	signer, err := ssh.ParsePrivateKey([]byte(testServerPrivateKey))
+	signer, err := ssh.ParsePrivateKey(testPrivateKey(t))
 	if err != nil {
 		t.Fatalf("unable to parse private key: %v", err)
 	}
 	pubKey := fmt.Sprintf("ssh-rsa %s", base64.StdEncoding.EncodeToString(signer.PublicKey().Marshal()))
 
-	address := newMockLineServer(t, nil, testClientPublicKey)
+	address := newMockLineServer(t, nil, testPublicKey(t))
 	host, p, _ := net.SplitHostPort(address)
 	port, _ := strconv.Atoi(p)
 
@@ -376,11 +347,11 @@ func TestHostKey(t *testing.T) {
 	}
 
 	// now check with the wrong HostKey
-	address = newMockLineServer(t, nil, testClientPublicKey)
+	address = newMockLineServer(t, nil, testPublicKey(t))
 	_, p, _ = net.SplitHostPort(address)
 	port, _ = strconv.Atoi(p)
 
-	connInfo.HostKey = testClientPublicKey
+	connInfo.HostKey = testPublicKey(t)
 	connInfo.Port = uint16(port)
 
 	cfg, err = prepareSSHConfig(connInfo)
@@ -405,7 +376,7 @@ func TestHostCert(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	signer, err := ssh.ParsePrivateKey([]byte(testServerPrivateKey))
+	signer, err := ssh.ParsePrivateKey(testPrivateKey(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -415,7 +386,7 @@ func TestHostCert(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	address := newMockLineServer(t, signer, testClientPublicKey)
+	address := newMockLineServer(t, signer, testPublicKey(t))
 	host, p, _ := net.SplitHostPort(address)
 	port, _ := strconv.Atoi(p)
 
@@ -451,11 +422,11 @@ func TestHostCert(t *testing.T) {
 	}
 
 	// now check with the wrong HostKey
-	address = newMockLineServer(t, signer, testClientPublicKey)
+	address = newMockLineServer(t, signer, testPublicKey(t))
 	_, p, _ = net.SplitHostPort(address)
 	port, _ = strconv.Atoi(p)
 
-	connInfo.HostKey = testClientPublicKey
+	connInfo.HostKey = testPublicKey(t)
 	connInfo.Port = uint16(port)
 
 	cfg, err = prepareSSHConfig(connInfo)
@@ -889,8 +860,6 @@ func TestScriptPath_randSeed(t *testing.T) {
 	}
 }
 
-var testClientPublicKey = `ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDE6A1c4n+OtEPEFlNKTZf2i03L3NylSYmvmJ8OLmzLuPZmJBJt4G3VZ/60s1aKzwLKrTq20S+ONG4zvnK5zIPoauoNNdUJKbg944hB4OE+HDbrBhk7SH+YWCsCILBoSXwAVdUEic6FWf/SeqBSmTBySHvpuNOw16J+SK6Ardx8k64F2tRkZuC6AmOZijgKa/sQKjWAIVPk34ECM6OLfPc3kKUEfkdpYLvuMfuRMfSTlxn5lFC0b0SovK9aWfNMBH9iXLQkieQ5rXoyzUC7mwgnASgl8cqw1UrToiUuhvneduXBhbQfmC/Upv+tL6dSSk+0DlgVKEHuJmc8s8+/qpdL`
-
 func acceptUserPass(goodUser, goodPass string) func(ssh.ConnMetadata, []byte) (*ssh.Permissions, error) {
 	return func(c ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
 		if c.User() == goodUser && string(pass) == goodPass {
@@ -916,7 +885,7 @@ func acceptPublicKey(keystr string) func(ssh.ConnMetadata, ssh.PublicKey) (*ssh.
 }
 
 func TestBastionHostKey(t *testing.T) {
-	bastionAddr := newMockLineServer(t, nil, testClientPublicKey)
+	bastionAddr := newMockLineServer(t, nil, testPublicKey(t))
 	bastionHost, p, _ := net.SplitHostPort(bastionAddr)
 	bastionPort, _ := strconv.Atoi(p)
 
@@ -933,7 +902,7 @@ func TestBastionHostKey(t *testing.T) {
 		BastionUser:     "user",
 		BastionPassword: "pass",
 		BastionHost:     bastionHost,
-		BastionHostKey:  testClientPublicKey,
+		BastionHostKey:  testPublicKey(t),
 		BastionPort:     uint16(bastionPort),
 	}
 
@@ -951,4 +920,20 @@ func TestBastionHostKey(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "Error connecting to bastion: ssh: handshake failed: knownhosts: key mismatch") {
 		t.Fatalf("expected host key mismatch, got error:%v", err)
 	}
+}
+
+func testPrivateKey(t *testing.T) []byte {
+	b, err := os.ReadFile(filepath.Join("testdata", "id_rsa"))
+	if err != nil {
+		t.Fatalf("failed to load test private key: %s", err)
+	}
+	return b
+}
+
+func testPublicKey(t *testing.T) string {
+	b, err := os.ReadFile(filepath.Join("testdata", "id_rsa.pub"))
+	if err != nil {
+		t.Fatalf("failed to load test public key: %s", err)
+	}
+	return string(b)
 }
