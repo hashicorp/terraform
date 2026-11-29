@@ -115,8 +115,9 @@ to point the command to a specific state location.`,
 
 	identities := make(map[string]json.RawMessage)
 	for _, addr := range addrs {
-		// If the resource exists but identity is nil, skip it, as it is not required to be present
-		if is := state.ResourceInstance(addr); is != nil && is.Current.IdentityJSON != nil {
+		// Skip missing instances, instances without a current object (e.g. deposed-only),
+		// and instances without an identity.
+		if is := state.ResourceInstance(addr); is.HasCurrent() && is.Current.IdentityJSON != nil {
 			if args.ID == "" || args.ID == states.LegacyInstanceObjectID(is.Current) {
 				identities[addr.String()] = is.Current.IdentityJSON
 			}

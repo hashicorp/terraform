@@ -14,6 +14,7 @@ import (
 	"github.com/hashicorp/terraform/internal/addrs"
 	"github.com/hashicorp/terraform/internal/providers"
 	testing_provider "github.com/hashicorp/terraform/internal/providers/testing"
+	"github.com/hashicorp/terraform/internal/states"
 	"github.com/hashicorp/terraform/internal/states/statefile"
 )
 
@@ -605,5 +606,97 @@ func TestStateIdentities_stateStore(t *testing.T) {
 
 	if !reflect.DeepEqual(expectedJSON, actualJSON) {
 		t.Fatalf("Expected:\n%q\n\nTo equal: %q", expected, actual)
+	}
+}
+
+func TestStateIdentities_deposedOnly(t *testing.T) {
+	state := states.BuildState(func(s *states.SyncState) {
+		providerAddr := addrs.AbsProviderConfig{
+			Provider: addrs.NewDefaultProvider("test"),
+			Module:   addrs.RootModule,
+		}
+		s.SetResourceInstanceCurrent(
+			addrs.Resource{
+				Mode: addrs.ManagedResourceMode,
+				Type: "test_instance",
+				Name: "foo",
+			}.Instance(addrs.NoKey).Absolute(addrs.RootModuleInstance),
+			&states.ResourceInstanceObjectSrc{
+				AttrsJSON:    []byte(`{"id":"foo"}`),
+				Status:       states.ObjectReady,
+				IdentityJSON: []byte(`{"id":"my-foo-id"}`),
+			},
+			providerAddr,
+		)
+		s.SetResourceInstanceDeposed(
+			addrs.Resource{
+				Mode: addrs.ManagedResourceMode,
+				Type: "test_instance",
+				Name: "deposed_only",
+			}.Instance(addrs.NoKey).Absolute(addrs.RootModuleInstance),
+			states.DeposedKey("1234abcd"),
+			&states.ResourceInstanceObjectSrc{
+				AttrsJSON:    []byte(`{"id":"old"}`),
+				Status:       states.ObjectReady,
+				IdentityJSON: []byte(`{"id":"my-old-id"}`),
+			},
+			providerAddr,
+		)
+	})
+	statePath := testStateFile(t, state)
+
+	p := testProvider()
+
+	testCases := map[string]struct {
+		extraArgs []string
+		want      string
+	}{
+		"all instances": {
+			want: `{
+				"format_version": "1.0",
+				"identities": {
+					"test_instance.foo": {"id": "my-foo-id"}
+				}
+			}`,
+		},
+		"targeted deposed-only instance": {
+			extraArgs: []string{"test_instance.deposed_only"},
+			want: `{
+				"format_version": "1.0",
+				"identities": {}
+			}`,
+		},
+	}
+
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			view, done := testView(t)
+			c := &StateIdentitiesCommand{
+				StateMeta: StateMeta{
+					Meta: Meta{
+						testingOverrides: metaOverridesForProvider(p),
+						View:             view,
+					},
+				},
+			}
+
+			args := append([]string{"-state", statePath, "-json"}, tc.extraArgs...)
+			code := c.Run(args)
+			out := done(t)
+			if code != 0 {
+				t.Fatalf("bad: %d\n\n%s", code, out.Stderr())
+			}
+
+			var expectedJSON, actualJSON map[string]any
+			if err := json.Unmarshal([]byte(tc.want), &expectedJSON); err != nil {
+				t.Fatalf("Failed to unmarshal expected JSON: %s", err)
+			}
+			if err := json.Unmarshal([]byte(out.Stdout()), &actualJSON); err != nil {
+				t.Fatalf("Failed to unmarshal actual JSON: %s", err)
+			}
+			if !reflect.DeepEqual(expectedJSON, actualJSON) {
+				t.Fatalf("Expected:\n%s\n\nTo equal: %s", tc.want, out.Stdout())
+			}
+		})
 	}
 }
