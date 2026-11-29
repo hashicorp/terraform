@@ -1,0 +1,5 @@
+kind: NOTES
+body: 'provisioners/local-exec: Return a diagnostic instead of panicking when the required command is null.'
+time: 2026-11-29T23:01:26Z
+custom:
+    Issue: "32878"
