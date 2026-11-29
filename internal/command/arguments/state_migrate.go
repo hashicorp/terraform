@@ -30,7 +30,9 @@ type StateMigrate struct {
 // representing the best effort interpretation of the arguments.
 func ParseStateMigrate(args []string) (*StateMigrate, tfdiags.Diagnostics) {
 	var diags tfdiags.Diagnostics
-	migrate := &StateMigrate{}
+	migrate := &StateMigrate{
+		ViewType: ViewHuman,
+	}
 
 	var srcLockFilePath, dstLockFilePath string
 	var upgrade, inputEnabled, forceCopy, json bool
@@ -42,7 +44,11 @@ func ParseStateMigrate(args []string) (*StateMigrate, tfdiags.Diagnostics) {
 	cmdFlags.BoolVar(&forceCopy, "force-copy", false, "Suppress and auto-approve prompts about copying state data. Enables state migrations when interactive prompts are disabled via -input=false.")
 	cmdFlags.BoolVar(&json, "json", false, "Enable JSON output.")
 
-	if err := cmdFlags.Parse(args); err != nil {
+	err := cmdFlags.Parse(args)
+	if json {
+		migrate.ViewType = ViewJSON
+	}
+	if err != nil {
 		diags = diags.Append(tfdiags.Sourceless(
 			tfdiags.Error,
 			"Failed to parse command-line flags",
@@ -123,12 +129,6 @@ func ParseStateMigrate(args []string) (*StateMigrate, tfdiags.Diagnostics) {
 			))
 		}
 		migrate.DestinationLockFilePath = dstLockFilePath
-	}
-
-	if json {
-		migrate.ViewType = ViewJSON
-	} else {
-		migrate.ViewType = ViewHuman
 	}
 
 	return migrate, diags

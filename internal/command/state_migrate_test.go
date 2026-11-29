@@ -2167,3 +2167,44 @@ func TestStateMigrate_JSONOutput(t *testing.T) {
 		checkGoldenReference(t, out, fixture)
 	})
 }
+
+func TestStateMigrate_invalidFlags(t *testing.T) {
+	testCases := map[string]struct {
+		args []string
+		want string
+	}{
+		"human view": {
+			args: []string{"-nonexistent-flag"},
+			want: "Failed to parse command-line flags",
+		},
+		"json view": {
+			args: []string{"-json", "-nonexistent-flag"},
+			want: `"summary":"Failed to parse command-line flags"`,
+		},
+	}
+
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			t.Chdir(tmpDir)
+
+			view, done := testView(t)
+			c := &StateMigrateCommand{
+				Meta: Meta{
+					View:                      view,
+					WorkingDir:                workdir.NewDir(tmpDir),
+					AllowExperimentalFeatures: true,
+				},
+			}
+
+			code := c.Run(tc.args)
+			out := done(t)
+			if code != 1 {
+				t.Fatalf("expected exit code 1, got %d\noutput: %s", code, out.All())
+			}
+			if !strings.Contains(out.All(), tc.want) {
+				t.Fatalf("expected output to contain %q, got %q", tc.want, out.All())
+			}
+		})
+	}
+}

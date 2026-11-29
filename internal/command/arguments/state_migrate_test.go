@@ -176,6 +176,37 @@ func TestStateMigrateArgs_invalid(t *testing.T) {
 				),
 			},
 		},
+		{ // Unknown flag defaults to human view
+			rawArgs: []string{
+				"-nonexistent-flag",
+			},
+			expectedArgs: &StateMigrate{
+				ViewType: ViewHuman,
+			},
+			expectedDiags: tfdiags.Diagnostics{
+				tfdiags.Sourceless(
+					tfdiags.Error,
+					"Failed to parse command-line flags",
+					"flag provided but not defined: -nonexistent-flag",
+				),
+			},
+		},
+		{ // Unknown flag after -json preserves JSON view
+			rawArgs: []string{
+				"-json",
+				"-nonexistent-flag",
+			},
+			expectedArgs: &StateMigrate{
+				ViewType: ViewJSON,
+			},
+			expectedDiags: tfdiags.Diagnostics{
+				tfdiags.Sourceless(
+					tfdiags.Error,
+					"Failed to parse command-line flags",
+					"flag provided but not defined: -nonexistent-flag",
+				),
+			},
+		},
 	}
 
 	for i, tc := range testCases {
