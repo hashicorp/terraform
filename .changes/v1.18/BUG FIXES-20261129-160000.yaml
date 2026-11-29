@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'lookup: Redact sensitive keys from missing object attribute errors'
+time: 2026-11-29T16:00:00.000000Z
+custom:
+    Issue: "39592"

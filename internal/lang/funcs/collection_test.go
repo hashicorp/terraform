@@ -924,6 +924,9 @@ func TestLookup_error(t *testing.T) {
 	simpleMap := cty.MapVal(map[string]cty.Value{
 		"foo": cty.StringVal("bar"),
 	})
+	simpleObject := cty.ObjectVal(map[string]cty.Value{
+		"foo": cty.StringVal("bar"),
+	})
 
 	tests := map[string]struct {
 		Values  []cty.Value
@@ -942,6 +945,20 @@ func TestLookup_error(t *testing.T) {
 				cty.StringVal("boop").Mark(marks.Sensitive),
 			},
 			"lookup failed to find key (sensitive value)",
+		},
+		"failed to find non-sensitive key in object": {
+			[]cty.Value{
+				simpleObject,
+				cty.StringVal("boop"),
+			},
+			`the given object has no attribute "boop"`,
+		},
+		"failed to find sensitive key in object": {
+			[]cty.Value{
+				simpleObject,
+				cty.StringVal("my_secret_key").Mark(marks.Sensitive),
+			},
+			`the given object has no attribute (sensitive value)`,
 		},
 	}
 

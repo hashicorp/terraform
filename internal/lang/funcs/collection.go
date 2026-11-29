@@ -256,7 +256,7 @@ var LookupFunc = function.New(&function.Spec{
 				return cty.DynamicPseudoType, nil
 			}
 
-			keyVal, _ := args[1].Unmark()
+			keyVal, keyMarks := args[1].Unmark()
 			key := keyVal.AsString()
 			if ty.HasAttribute(key) {
 				return args[0].GetAttr(key).Type(), nil
@@ -265,7 +265,7 @@ var LookupFunc = function.New(&function.Spec{
 				// return the default type
 				return args[2].Type(), nil
 			}
-			return cty.DynamicPseudoType, function.NewArgErrorf(0, "the given object has no attribute %q", key)
+			return cty.DynamicPseudoType, function.NewArgErrorf(0, "the given object has no attribute %s", redactIfSensitive(key, keyMarks))
 		case ty.IsMapType():
 			if len(args) == 3 {
 				_, err = convert.Convert(args[2], ty.ElementType())
