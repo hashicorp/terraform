@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'templatestring: Preserve sensitive and ephemeral marks when the template is unknown'
+time: 2026-11-29T17:00:00.000000Z
+custom:
+    Issue: "39591"

@@ -15,6 +15,7 @@ import (
 	"github.com/zclconf/go-cty/cty/function"
 
 	"github.com/hashicorp/terraform/internal/collections"
+	"github.com/hashicorp/terraform/internal/lang/marks"
 )
 
 func TestReplace(t *testing.T) {
@@ -293,6 +294,24 @@ func TestTemplateString(t *testing.T) {
 				"test": cty.UnknownVal(cty.String),
 			}),
 			cty.UnknownVal(cty.String).RefineNotNull(),
+			``,
+		},
+		{ // marks must be retained while the template value is unknown
+			`template`,
+			map[string]cty.Value{
+				"template": cty.UnknownVal(cty.String).Mark(marks.Sensitive),
+			},
+			cty.EmptyObjectVal,
+			cty.UnknownVal(cty.String).RefineNotNull().Mark(marks.Sensitive),
+			``,
+		},
+		{
+			`template`,
+			map[string]cty.Value{
+				"template": cty.UnknownVal(cty.String).Mark(marks.Ephemeral),
+			},
+			cty.EmptyObjectVal,
+			cty.UnknownVal(cty.String).RefineNotNull().Mark(marks.Ephemeral),
 			``,
 		},
 		{

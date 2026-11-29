@@ -273,9 +273,10 @@ func MakeTemplateStringFunc(funcsCb func() (funcs map[string]function.Function, 
 					diags.Error(),
 				)
 			}
+			templateVal, templateMarks := templateVal.Unmark()
 			if !templateVal.IsKnown() {
 				// We'll need to wait until we actually know what the template is.
-				return cty.UnknownVal(retType), nil
+				return cty.UnknownVal(retType).WithMarks(templateMarks), nil
 			}
 			if templateVal.Type() != cty.String || templateVal.IsNull() {
 				// We're being a little stricter than usual here and requiring
@@ -288,7 +289,6 @@ func MakeTemplateStringFunc(funcsCb func() (funcs map[string]function.Function, 
 					0, "invalid template value: a string is required",
 				)
 			}
-			templateVal, templateMarks := templateVal.Unmark()
 			templateStr := templateVal.AsString()
 			expr, diags := hclsyntax.ParseTemplate([]byte(templateStr), "<templatestring argument>", hcl.Pos{Line: 1, Column: 1})
 			if diags.HasErrors() {
