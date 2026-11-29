@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'state identities: avoid nil pointer dereference panic when a resource instance has only deposed objects'
+time: 2026-11-29T12:28:00.000000+05:30
+custom:
+    Issue: "39595"
