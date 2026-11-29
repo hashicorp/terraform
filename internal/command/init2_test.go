@@ -371,10 +371,6 @@ func TestInit2_reinitWithDifferentVariable(t *testing.T) {
 }
 
 func TestInit2_fromModuleWithDynamicSource(t *testing.T) {
-	// TODO: -from-module currently errors when the copied configuration
-	// contains a dynamic module source (e.g. "./modules/${var.module_name}").
-	t.Skip("skipping: -from-module errors on dynamic module sources (see TODO in from_module.go)")
-
 	// Create an empty target directory for -from-module to copy into
 	td := t.TempDir()
 	t.Chdir(td)
@@ -405,6 +401,19 @@ func TestInit2_fromModuleWithDynamicSource(t *testing.T) {
 	// Verify the main.tf was copied
 	if _, err := os.Stat(filepath.Join(td, "main.tf")); os.IsNotExist(err) {
 		t.Fatal("main.tf was not copied from the source module")
+	}
+
+	// The nested module can be installed by a normal init once its constant
+	// source variable is supplied.
+	view, done = testView(t)
+	c = &InitCommand{Meta: Meta{
+		testingOverrides: metaOverridesForProvider(testProvider()),
+		View:             view,
+	}}
+	code = c.Run([]string{"-var", "module_name=test"})
+	testOutput = done(t)
+	if code != 0 {
+		t.Fatalf("second init failed with exit status %d\nstderr:\n%s\n\nstdout:\n%s", code, testOutput.Stderr(), testOutput.Stdout())
 	}
 }
 

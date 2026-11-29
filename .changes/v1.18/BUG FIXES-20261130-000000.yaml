@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'init: Allow -from-module to copy configurations with dynamic module sources'
+time: 2026-11-30T00:00:00.000000Z
+custom:
+    Issue: "39599"
