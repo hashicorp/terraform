@@ -132,6 +132,12 @@ func initCommands(
 			}, nil
 		},
 
+		"convert": func() (cli.Command, error) {
+			return &command.ConvertCommand{
+				Meta: meta,
+			}, nil
+		},
+
 		"destroy": func() (cli.Command, error) {
 			return &command.ApplyCommand{
 				Meta:    meta,

@@ -1,0 +1,3 @@
+kind: NEW FEATURES
+body: 'cli: `terraform convert -json=filename.json` writes JSON values to a sibling `.tfvars` file and asks before replacing an existing file'
+time: 2026-11-29T01:20:36.000000Z
