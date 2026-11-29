@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'state migrate: fix panic when invalid CLI flags are supplied'
+time: 2026-11-29T12:08:00.000000+05:30
+custom:
+    Issue: "39594"
