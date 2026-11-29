@@ -95,6 +95,7 @@ func (c *TestCleanupCommand) Run(rawArgs []string) int {
 	}
 
 	var testDiags tfdiags.Diagnostics
+	var status moduletest.Status
 
 	go func() {
 		defer logging.PanicHandler()
@@ -102,7 +103,7 @@ func (c *TestCleanupCommand) Run(rawArgs []string) int {
 		defer stop()
 		defer cancel()
 
-		_, testDiags = runner.Test(c.Meta.AllowExperimentalFeatures)
+		status, testDiags = runner.Test(c.Meta.AllowExperimentalFeatures)
 	}()
 
 	// Wait for the operation to complete, or for an interrupt to occur.
@@ -141,5 +142,8 @@ func (c *TestCleanupCommand) Run(rawArgs []string) int {
 
 	view.Diagnostics(nil, nil, testDiags)
 
+	if status != moduletest.Pass || testDiags.HasErrors() {
+		return 1
+	}
 	return 0
 }

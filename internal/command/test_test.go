@@ -1006,6 +1006,42 @@ Success!
 			t.Fatalf("unexpected states after cleanup: %s", diff)
 		}
 	})
+
+	t.Run("cleanup failure returns non-zero", func(t *testing.T) {
+		provider := testing_command.NewProvider(nil)
+		providerSource := newMockProviderSource(t, map[string][]string{
+			"test": {"1.0.0"},
+		})
+
+		// Run the test command to create state that cleanup can try to destroy.
+		executeTestCmd(provider, providerSource)
+
+		interrupt := make(chan struct{})
+		provider.Interrupt = interrupt
+		provider.Provider.ApplyResourceChangeFn = func(req providers.ApplyResourceChangeRequest) providers.ApplyResourceChangeResponse {
+			var diags tfdiags.Diagnostics
+			if req.PlannedState.IsNull() {
+				diags = diags.Append(fmt.Errorf("destroy error"))
+			}
+			return providers.ApplyResourceChangeResponse{
+				NewState:    req.PlannedState,
+				Diagnostics: diags,
+			}
+		}
+		view, done := testView(t)
+		c := &TestCleanupCommand{Meta: Meta{
+			testingOverrides:          metaOverridesForProvider(provider.Provider),
+			View:                      view,
+			ShutdownCh:                interrupt,
+			AllowExperimentalFeatures: true,
+		}}
+
+		code := c.Run([]string{"-no-color"})
+		output := done(t)
+		if code == 0 {
+			t.Fatalf("expected cleanup failure to return a non-zero status, got %d: %s", code, output.All())
+		}
+	})
 }
 
 func TestTest_CleanupActuallyCleansUp(t *testing.T) {

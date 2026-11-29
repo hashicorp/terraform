@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'test cleanup: Return a non-zero exit code when cleanup fails'
+time: 2026-11-29T00:00:00.000000Z
+custom:
+    Issue: "39593"
