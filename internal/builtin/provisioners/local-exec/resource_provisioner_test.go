@@ -51,6 +51,30 @@ func TestResourceProvider_Apply(t *testing.T) {
 	}
 }
 
+func TestResourceProvider_NullCommand(t *testing.T) {
+	output := cli.NewMockUi()
+	p := New()
+	schema := p.GetSchema().Provisioner
+
+	c, err := schema.CoerceValue(cty.ObjectVal(map[string]cty.Value{
+		"command": cty.NullVal(cty.String),
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp := p.ProvisionResource(provisioners.ProvisionResourceRequest{
+		Config:   c,
+		UIOutput: output,
+	})
+	if !resp.Diagnostics.HasErrors() {
+		t.Fatal("expected a diagnostic for a null command")
+	}
+	if got, want := resp.Diagnostics.Err().Error(), "The command must be a non-empty string."; !strings.Contains(got, want) {
+		t.Fatalf("wrong diagnostic: %s", got)
+	}
+}
+
 func TestResourceProvider_stop(t *testing.T) {
 	output := cli.NewMockUi()
 	p := New()

@@ -83,8 +83,8 @@ func (p *provisioner) ValidateProvisionerConfig(req provisioners.ValidateProvisi
 }
 
 func (p *provisioner) ProvisionResource(req provisioners.ProvisionResourceRequest) (resp provisioners.ProvisionResourceResponse) {
-	command := req.Config.GetAttr("command").AsString()
-	if command == "" {
+	commandVal := req.Config.GetAttr("command")
+	if commandVal.IsNull() || commandVal.AsString() == "" {
 		resp.Diagnostics = resp.Diagnostics.Append(tfdiags.WholeContainingBody(
 			tfdiags.Error,
 			"Invalid local-exec provisioner command",
@@ -92,6 +92,7 @@ func (p *provisioner) ProvisionResource(req provisioners.ProvisionResourceReques
 		))
 		return resp
 	}
+	command := commandVal.AsString()
 
 	envVal := req.Config.GetAttr("environment")
 	var env []string
