@@ -38,17 +38,17 @@ type StackConfig struct {
 
 	// The remaining fields are where we memoize related objects that we've
 	// constructed and returned. Must lock "mu" before interacting with these.
-	mu                  sync.Mutex
-	children            map[stackaddrs.StackStep]*StackConfig
-	inputVariables      map[stackaddrs.InputVariable]*InputVariableConfig
-	localValues         map[stackaddrs.LocalValue]*LocalValueConfig
-	outputValues        map[stackaddrs.OutputValue]*OutputValueConfig
-	stackCalls          map[stackaddrs.StackCall]*StackCallConfig
-	removedStackCalls   collections.Map[stackaddrs.ConfigStackCall, []*RemovedStackCallConfig]
-	components          map[stackaddrs.Component]*ComponentConfig
-	removedComponents   collections.Map[stackaddrs.ConfigComponent, []*RemovedComponentConfig]
-	ephemeralModules map[stackaddrs.EphemeralModule]*EphemeralModuleConfig
-	providers           map[stackaddrs.ProviderConfig]*ProviderConfig
+	mu                sync.Mutex
+	children          map[stackaddrs.StackStep]*StackConfig
+	inputVariables    map[stackaddrs.InputVariable]*InputVariableConfig
+	localValues       map[stackaddrs.LocalValue]*LocalValueConfig
+	outputValues      map[stackaddrs.OutputValue]*OutputValueConfig
+	stackCalls        map[stackaddrs.StackCall]*StackCallConfig
+	removedStackCalls collections.Map[stackaddrs.ConfigStackCall, []*RemovedStackCallConfig]
+	components        map[stackaddrs.Component]*ComponentConfig
+	removedComponents collections.Map[stackaddrs.ConfigComponent, []*RemovedComponentConfig]
+	ephemeralModules  map[stackaddrs.EphemeralModule]*EphemeralModuleConfig
+	providers         map[stackaddrs.ProviderConfig]*ProviderConfig
 }
 
 var (
@@ -63,16 +63,16 @@ func newStackConfig(main *Main, addr stackaddrs.Stack, parent *StackConfig, conf
 		config: config,
 		main:   main,
 
-		children:            make(map[stackaddrs.StackStep]*StackConfig, len(config.Children)),
-		inputVariables:      make(map[stackaddrs.InputVariable]*InputVariableConfig, len(config.Stack.Declarations.InputVariables)),
-		localValues:         make(map[stackaddrs.LocalValue]*LocalValueConfig, len(config.Stack.Declarations.LocalValues)),
-		outputValues:        make(map[stackaddrs.OutputValue]*OutputValueConfig, len(config.Stack.Declarations.OutputValues)),
-		stackCalls:          make(map[stackaddrs.StackCall]*StackCallConfig, len(config.Stack.Declarations.EmbeddedStacks)),
-		removedStackCalls:   collections.NewMap[stackaddrs.ConfigStackCall, []*RemovedStackCallConfig](),
-		components:          make(map[stackaddrs.Component]*ComponentConfig, len(config.Stack.Declarations.Components)),
-		removedComponents:   collections.NewMap[stackaddrs.ConfigComponent, []*RemovedComponentConfig](),
-		ephemeralModules: make(map[stackaddrs.EphemeralModule]*EphemeralModuleConfig, len(config.Stack.Declarations.EphemeralModules)),
-		providers:           make(map[stackaddrs.ProviderConfig]*ProviderConfig, len(config.Stack.Declarations.ProviderConfigs)),
+		children:          make(map[stackaddrs.StackStep]*StackConfig, len(config.Children)),
+		inputVariables:    make(map[stackaddrs.InputVariable]*InputVariableConfig, len(config.Stack.Declarations.InputVariables)),
+		localValues:       make(map[stackaddrs.LocalValue]*LocalValueConfig, len(config.Stack.Declarations.LocalValues)),
+		outputValues:      make(map[stackaddrs.OutputValue]*OutputValueConfig, len(config.Stack.Declarations.OutputValues)),
+		stackCalls:        make(map[stackaddrs.StackCall]*StackCallConfig, len(config.Stack.Declarations.EmbeddedStacks)),
+		removedStackCalls: collections.NewMap[stackaddrs.ConfigStackCall, []*RemovedStackCallConfig](),
+		components:        make(map[stackaddrs.Component]*ComponentConfig, len(config.Stack.Declarations.Components)),
+		removedComponents: collections.NewMap[stackaddrs.ConfigComponent, []*RemovedComponentConfig](),
+		ephemeralModules:  make(map[stackaddrs.EphemeralModule]*EphemeralModuleConfig, len(config.Stack.Declarations.EphemeralModules)),
+		providers:         make(map[stackaddrs.ProviderConfig]*ProviderConfig, len(config.Stack.Declarations.ProviderConfigs)),
 	}
 }
 

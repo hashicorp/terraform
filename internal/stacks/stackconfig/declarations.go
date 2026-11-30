@@ -64,7 +64,7 @@ func makeDeclarations() Declarations {
 	return Declarations{
 		EmbeddedStacks:        make(map[string]*EmbeddedStack),
 		Components:            make(map[string]*Component),
-		EphemeralModules:   make(map[string]*EphemeralModule),
+		EphemeralModules:      make(map[string]*EphemeralModule),
 		InputVariables:        make(map[string]*InputVariable),
 		LocalValues:           make(map[string]*LocalValue),
 		OutputValues:          make(map[string]*OutputValue),

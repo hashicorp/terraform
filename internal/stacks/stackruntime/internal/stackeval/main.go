@@ -84,12 +84,12 @@ type Main struct {
 
 	// The remaining fields memoize other objects we might create in response
 	// to method calls. Must lock "mu" before interacting with them.
-	mu                             sync.Mutex
-	mainStackConfig                *StackConfig
-	mainStack                      *Stack
-	providerTypes                  map[addrs.Provider]*ProviderType
-	providerFunctionResults        *lang.FunctionResults
-	cleanupFuncs                   []func(context.Context) tfdiags.Diagnostics
+	mu                          sync.Mutex
+	mainStackConfig             *StackConfig
+	mainStack                   *Stack
+	providerTypes               map[addrs.Provider]*ProviderType
+	providerFunctionResults     *lang.FunctionResults
+	cleanupFuncs                []func(context.Context) tfdiags.Diagnostics
 	ephemeralModuleCleanupFuncs []func(context.Context) tfdiags.Diagnostics
 }
 

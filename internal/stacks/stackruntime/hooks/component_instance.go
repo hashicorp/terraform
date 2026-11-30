@@ -106,8 +106,8 @@ type ComponentInstancePolicyResult struct {
 // sends policy results back to the client for an ephemeral module instance.
 type EphemeralModuleInstancePolicyResult struct {
 	EphemeralModuleAddr stackaddrs.AbsEphemeralModuleInstance
-	ModuleAddr             string
-	Result                 policy.EvaluationResponse
+	ModuleAddr          string
+	Result              policy.EvaluationResponse
 }
 
 // ProviderInstancePolicyResults is the argument type for the hook callback which

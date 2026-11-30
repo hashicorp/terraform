@@ -321,8 +321,8 @@ func (h *ephemeralModuleInstanceTerraformHook) PolicyResult(addr string, resp po
 	if !resp.Empty() {
 		hookSingle(h.ctx, h.hooks.ReportEphemeralModuleInstancePolicyResult, &hooks.EphemeralModuleInstancePolicyResult{
 			EphemeralModuleAddr: h.addr,
-			ModuleAddr:             addr,
-			Result:                 resp,
+			ModuleAddr:          addr,
+			Result:              resp,
 		})
 	}
 	return terraform.HookActionContinue, nil

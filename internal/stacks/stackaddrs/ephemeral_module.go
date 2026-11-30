@@ -44,7 +44,7 @@ func AbsEphemeralModuleToInstance(ist AbsEphemeralModule, ik addrs.InstanceKey) 
 		Stack: ist.Stack,
 		Item: EphemeralModuleInstance{
 			EphemeralModule: ist.Item,
-			Key:                ik,
+			Key:             ik,
 		},
 	}
 }
@@ -52,7 +52,7 @@ func AbsEphemeralModuleToInstance(ist AbsEphemeralModule, ik addrs.InstanceKey) 
 // EphemeralModuleInstance is the address of a dynamic instance of an ephemeral module.
 type EphemeralModuleInstance struct {
 	EphemeralModule EphemeralModule
-	Key                addrs.InstanceKey
+	Key             addrs.InstanceKey
 }
 
 func (EphemeralModuleInstance) inStackConfigSigil()   {}

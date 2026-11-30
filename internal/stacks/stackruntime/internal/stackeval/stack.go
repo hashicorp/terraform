@@ -42,15 +42,15 @@ type Stack struct {
 
 	// The remaining fields memoize other objects we might create in response
 	// to method calls. Must lock "mu" before interacting with them.
-	mu                  sync.Mutex
-	inputVariables      map[stackaddrs.InputVariable]*InputVariable
-	localValues         map[stackaddrs.LocalValue]*LocalValue
-	stackCalls          map[stackaddrs.StackCall]*StackCall
-	outputValues        map[stackaddrs.OutputValue]*OutputValue
-	components          map[stackaddrs.Component]*Component
-	ephemeralModules map[stackaddrs.EphemeralModule]*EphemeralModule
-	providers           map[stackaddrs.ProviderConfigRef]*Provider
-	removedInitialised  bool
+	mu                 sync.Mutex
+	inputVariables     map[stackaddrs.InputVariable]*InputVariable
+	localValues        map[stackaddrs.LocalValue]*LocalValue
+	stackCalls         map[stackaddrs.StackCall]*StackCall
+	outputValues       map[stackaddrs.OutputValue]*OutputValue
+	components         map[stackaddrs.Component]*Component
+	ephemeralModules   map[stackaddrs.EphemeralModule]*EphemeralModule
+	providers          map[stackaddrs.ProviderConfigRef]*Provider
+	removedInitialised bool
 }
 
 var (

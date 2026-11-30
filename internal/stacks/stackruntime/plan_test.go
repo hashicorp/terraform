@@ -6970,8 +6970,8 @@ func TestPlan_WithPolicyResults(t *testing.T) {
 	wantPolicyResults := map[string]map[string]policy.EvaluationResponse{
 		`component.simple_component["comp1"]`:                                  createExpectedComponentInstancePolicyEvaluation("policy-evaluation"),
 		`component.simple_component["comp2"]`:                                  createExpectedComponentInstancePolicyEvaluation("policy-evaluation"),
-		`ephemeral_module.simple_ephemeral_module["comp1"]`:              createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation"),
-		`ephemeral_module.simple_ephemeral_module["comp2"]`:              createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation"),
+		`ephemeral_module.simple_ephemeral_module["comp1"]`:                    createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation"),
+		`ephemeral_module.simple_ephemeral_module["comp2"]`:                    createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation"),
 		`provider["registry.terraform.io/hashicorp/testing"].default["comp1"]`: createExpectedProviderInstancePolicyEvaluation("policy-evaluation"),
 		`provider["registry.terraform.io/hashicorp/testing"].default["comp2"]`: createExpectedProviderInstancePolicyEvaluation("policy-evaluation"),
 	}
@@ -7008,8 +7008,8 @@ func TestPlan_WithPolicyResults_EmbeddedStack(t *testing.T) {
 	wantPolicyResults := map[string]map[string]policy.EvaluationResponse{
 		`stack.embedded.component.simple_component["comp1"]`:                                  createExpectedComponentInstancePolicyEvaluation("policy-evaluation-embedded-stack/embedded"),
 		`stack.embedded.component.simple_component["comp2"]`:                                  createExpectedComponentInstancePolicyEvaluation("policy-evaluation-embedded-stack/embedded"),
-		`stack.embedded.ephemeral_module.simple_ephemeral_module["comp1"]`:              createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation-embedded-stack/embedded"),
-		`stack.embedded.ephemeral_module.simple_ephemeral_module["comp2"]`:              createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation-embedded-stack/embedded"),
+		`stack.embedded.ephemeral_module.simple_ephemeral_module["comp1"]`:                    createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation-embedded-stack/embedded"),
+		`stack.embedded.ephemeral_module.simple_ephemeral_module["comp2"]`:                    createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation-embedded-stack/embedded"),
 		`stack.embedded.provider["registry.terraform.io/hashicorp/testing"].default["comp1"]`: createExpectedProviderInstancePolicyEvaluation("policy-evaluation-embedded-stack/embedded"),
 		`stack.embedded.provider["registry.terraform.io/hashicorp/testing"].default["comp2"]`: createExpectedProviderInstancePolicyEvaluation("policy-evaluation-embedded-stack/embedded"),
 	}
@@ -7047,8 +7047,8 @@ func TestPlan_WithPolicyResultsOnRefresh(t *testing.T) {
 	wantPolicyResults := map[string]map[string]policy.EvaluationResponse{
 		`component.simple_component["comp1"]`:                                  createExpectedComponentInstancePolicyEvaluation("policy-evaluation"),
 		`component.simple_component["comp2"]`:                                  createExpectedComponentInstancePolicyEvaluation("policy-evaluation"),
-		`ephemeral_module.simple_ephemeral_module["comp1"]`:              createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation"),
-		`ephemeral_module.simple_ephemeral_module["comp2"]`:              createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation"),
+		`ephemeral_module.simple_ephemeral_module["comp1"]`:                    createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation"),
+		`ephemeral_module.simple_ephemeral_module["comp2"]`:                    createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation"),
 		`provider["registry.terraform.io/hashicorp/testing"].default["comp1"]`: createExpectedProviderInstancePolicyEvaluation("policy-evaluation"),
 		`provider["registry.terraform.io/hashicorp/testing"].default["comp2"]`: createExpectedProviderInstancePolicyEvaluation("policy-evaluation"),
 	}
@@ -7088,8 +7088,8 @@ func TestPlan_WithPolicyResultsOnDestroy(t *testing.T) {
 		// Only the destroy plan will emit module and resource policy evaluations
 		`component.simple_component["comp1"]`:                                  createExpectedComponentInstancePolicyEvaluation("policy-evaluation"),
 		`component.simple_component["comp2"]`:                                  createExpectedComponentInstancePolicyEvaluation("policy-evaluation"),
-		`ephemeral_module.simple_ephemeral_module["comp1"]`:              createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation"),
-		`ephemeral_module.simple_ephemeral_module["comp2"]`:              createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation"),
+		`ephemeral_module.simple_ephemeral_module["comp1"]`:                    createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation"),
+		`ephemeral_module.simple_ephemeral_module["comp2"]`:                    createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation"),
 		`provider["registry.terraform.io/hashicorp/testing"].default["comp1"]`: createExpectedProviderInstancePolicyEvaluation("policy-evaluation"),
 		`provider["registry.terraform.io/hashicorp/testing"].default["comp2"]`: createExpectedProviderInstancePolicyEvaluation("policy-evaluation"),
 	}

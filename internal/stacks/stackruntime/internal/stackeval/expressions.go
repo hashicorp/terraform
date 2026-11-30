@@ -203,12 +203,12 @@ func evalContextForTraversals(ctx context.Context, traversals []hcl.Traversal, p
 	}
 	hclCtx := &hcl.EvalContext{
 		Variables: map[string]cty.Value{
-			"var":                 cty.ObjectVal(varVals),
-			"local":               cty.ObjectVal(localVals),
-			"component":           cty.ObjectVal(componentVals),
+			"var":              cty.ObjectVal(varVals),
+			"local":            cty.ObjectVal(localVals),
+			"component":        cty.ObjectVal(componentVals),
 			"ephemeral_module": cty.ObjectVal(ephemeralModuleVals),
-			"stack":               cty.ObjectVal(stackVals),
-			"provider":            cty.ObjectVal(providerValVals),
+			"stack":            cty.ObjectVal(stackVals),
+			"provider":         cty.ObjectVal(providerValVals),
 		},
 		Functions: fakeScope.Functions(),
 	}

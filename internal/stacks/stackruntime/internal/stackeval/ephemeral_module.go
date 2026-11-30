@@ -151,11 +151,6 @@ func (c *EphemeralModule) CheckInstances(ctx context.Context, phase EvalPhase) (
 				return newEphemeralModuleInstance(c, stackaddrs.AbsEphemeralModuleToInstance(c.addr, ik), rd, c.stack.mode, c.stack.deferred)
 			})
 
-			addrs := make([]stackaddrs.AbsEphemeralModuleInstance, 0, len(result.insts))
-			for _, ci := range result.insts {
-				addrs = append(addrs, ci.Addr())
-			}
-
 			return result, diags
 		},
 	)
