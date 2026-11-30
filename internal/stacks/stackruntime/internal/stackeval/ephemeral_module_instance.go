@@ -274,15 +274,13 @@ func (c *EphemeralModuleInstance) checkResultValue(ctx context.Context, phase Ev
 				// by [ephemeralModuleEvalSession] as the modules runtime must be kept running to ensure ephemeral resources
 				// are renewed while the stacks runtime uses the data, then closed when we release the session.
 				evalSession := startEphemeralModuleEvalSession(ctx, tfCtx, moduleTree, opts)
-				planScope, isHeld, moreDiags := evalSession.Wait()
+				ephOutputVals, isHeld, moreDiags := evalSession.Wait()
 				diags = diags.Append(moreDiags)
 				if !isHeld {
-					// The operation ended without producing an evaluation scope, so something went wrong. There are no
+					// The operation ended without producing ephemeral outputs, so something went wrong. There are no
 					// ephemeral values to use or release.
 					return cty.DynamicVal, diags
 				}
-
-				ephOutputVals := ephemeralOutputValuesFromScope(moduleTree, planScope)
 
 				// Release the operation at the end of the stacks runtime plan or apply. This must run before the cleanup
 				// of the provider clients that the modules runtime uses to close the ephemeral resources.
@@ -299,26 +297,6 @@ func (c *EphemeralModuleInstance) checkResultValue(ctx context.Context, phase Ev
 			}
 		},
 	))
-}
-
-func ephemeralOutputValuesFromScope(config *configs.Config, scope *lang.Scope) map[string]cty.Value {
-	if config == nil || scope == nil {
-		return nil
-	}
-
-	ephOutputVals := make(map[string]cty.Value, 0)
-	for _, oc := range config.Module.Outputs {
-		if !oc.Ephemeral {
-			continue
-		}
-
-		// The only diagnostic that can be returned here is if the output address
-		// doesn't exist, which should be impossible here.
-		v, _ := scope.Data.GetOutput(oc.Addr(), tfdiags.SourceRangeFromHCL(oc.DeclRange))
-		ephOutputVals[oc.Name] = v
-	}
-
-	return ephOutputVals
 }
 
 func (c *EphemeralModuleInstance) ResolveExpressionReference(ctx context.Context, ref stackaddrs.Reference) (Referenceable, tfdiags.Diagnostics) {

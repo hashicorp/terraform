@@ -7,23 +7,24 @@ import (
 	"context"
 	"sync"
 
+	"github.com/zclconf/go-cty/cty"
+
 	"github.com/hashicorp/terraform/internal/configs"
-	"github.com/hashicorp/terraform/internal/lang"
 	"github.com/hashicorp/terraform/internal/terraform"
 	"github.com/hashicorp/terraform/internal/tfdiags"
 )
 
 // ephemeralModuleEvalSession is a Terraform plan operation that is kept running
-// after the modules runtime produces an evaluation scope. This is so the modules runtime
+// after the modules runtime produces its ephemeral outputs. This is so the modules runtime
 // keeps ownership of the ephemeral resource lifecycle during the operation (renewing them,
 // and closing them) for as long as the ephemeral module's result is needed.
 //
 // The operation is started with [startEphemeralModuleEvalSession], the
-// evaluation scope is retrieved once with [ephemeralModuleEvalSession.Wait],
+// outputs are retrieved once with [ephemeralModuleEvalSession.Wait],
 // and [ephemeralModuleEvalSession.Release] lets the operation finish.
 type ephemeralModuleEvalSession struct {
-	// evalScope receives the evaluation scope from the modules runtime, which sends it at most once.
-	evalScope chan *lang.Scope
+	// outputs receives the ephemeral outputs from the modules runtime, which sends them at most once.
+	outputs chan map[string]cty.Value
 
 	// done is closed when the plan operation returns, and diags holds its diagnostics from then on.
 	done  chan struct{}
@@ -38,12 +39,12 @@ type ephemeralModuleEvalSession struct {
 // the given context and options.
 func startEphemeralModuleEvalSession(ctx context.Context, tfCtx *terraform.Context, config *configs.Config, opts *terraform.PlanOpts) *ephemeralModuleEvalSession {
 	h := &ephemeralModuleEvalSession{
-		evalScope: make(chan *lang.Scope, 1),
-		done:      make(chan struct{}),
-		release:   make(chan struct{}),
+		outputs: make(chan map[string]cty.Value, 1),
+		done:    make(chan struct{}),
+		release: make(chan struct{}),
 	}
-	opts.EphemeralHold = func(scope *lang.Scope) <-chan struct{} {
-		h.evalScope <- scope
+	opts.EphemeralHold = func(outputs map[string]cty.Value) <-chan struct{} {
+		h.outputs <- outputs
 		return h.release
 	}
 
@@ -66,27 +67,27 @@ func startEphemeralModuleEvalSession(ctx context.Context, tfCtx *terraform.Conte
 	return h
 }
 
-// Wait blocks until either the modules runtime provides the evaluation
-// scope or the operation ended.
+// Wait blocks until either the modules runtime provides the ephemeral outputs
+// or the operation ended.
 //
-// If held is true then the scope can be used to read the result of the
-// operation until [ephemeralModuleEvalSession.Release] is called.
+// If held is true then the outputs can be used until
+// [ephemeralModuleEvalSession.Release] is called.
 //
 // If held is false then the operation already ended without reaching the hold
 // because it didn't complete successfully. The returned diagnostics are the
-// complete diagnostics of the operation, the scope is nil, and there is
+// complete diagnostics of the operation, the outputs are nil, and there is
 // nothing to release.
-func (h *ephemeralModuleEvalSession) Wait() (scope *lang.Scope, held bool, diags tfdiags.Diagnostics) {
+func (h *ephemeralModuleEvalSession) Wait() (outputs map[string]cty.Value, held bool, diags tfdiags.Diagnostics) {
 	select {
-	case scope := <-h.evalScope:
-		return scope, true, nil
+	case outputs := <-h.outputs:
+		return outputs, true, nil
 	case <-h.done:
-		// If the operation was stopped while it was held then the scope may
+		// If the operation was stopped while it was held then the outputs may
 		// have been handed over just before it ended. The caller must still
 		// get it, along with the obligation to release.
 		select {
-		case scope := <-h.evalScope:
-			return scope, true, nil
+		case outputs := <-h.outputs:
+			return outputs, true, nil
 		default:
 			return nil, false, h.diags
 		}

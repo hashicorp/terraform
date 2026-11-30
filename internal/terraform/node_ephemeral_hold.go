@@ -6,18 +6,19 @@ package terraform
 import (
 	"log"
 
+	"github.com/zclconf/go-cty/cty"
+
 	"github.com/hashicorp/terraform/internal/addrs"
-	"github.com/hashicorp/terraform/internal/lang"
 	"github.com/hashicorp/terraform/internal/tfdiags"
 )
 
-// nodeEphemeralHold is a graph node that passes the root module scope to the provided callback
+// nodeEphemeralHold is a graph node that passes the root ephemeral outputs to the provided callback
 // and then blocks until the returned channel is closed. This keeps the walk alive until the
 // caller no longer needs the evaluation result of the walk, which is mostly useful for using ephemeral
 // data that must be continually renewed and then closed. See [ephemeralResourceCloseTransformer] for
 // more details on ordering.
 type nodeEphemeralHold struct {
-	callback func(scope *lang.Scope) <-chan struct{}
+	callback func(outputs map[string]cty.Value) <-chan struct{}
 }
 
 var (
@@ -34,10 +35,27 @@ func (n *nodeEphemeralHold) Path() addrs.ModuleInstance {
 }
 
 func (n *nodeEphemeralHold) Execute(ctx EvalContext, op walkOperation) tfdiags.Diagnostics {
+	outputs := make(map[string]cty.Value)
+	var diags tfdiags.Diagnostics
+
 	scope := ctx.EvaluationScope(nil, nil, EvalDataForNoInstanceKey)
-	release := n.callback(scope)
+	rootCfg := ctx.Config().Module
+
+	for _, output := range rootCfg.Outputs {
+		if !output.Ephemeral {
+			continue
+		}
+		val, moreDiags := scope.Data.GetOutput(output.Addr(), tfdiags.SourceRangeFromHCL(output.DeclRange))
+		diags = diags.Append(moreDiags)
+		outputs[output.Name] = val
+	}
+	if diags.HasErrors() {
+		return diags
+	}
+
+	release := n.callback(outputs)
 	if release == nil {
-		return nil
+		return diags
 	}
 
 	log.Printf("[TRACE] nodeEphemeralHold: holding the walk until released")
@@ -47,5 +65,5 @@ func (n *nodeEphemeralHold) Execute(ctx EvalContext, op walkOperation) tfdiags.D
 		log.Printf("[TRACE] nodeEphemeralHold: stopped while holding the walk")
 	}
 
-	return nil
+	return diags
 }

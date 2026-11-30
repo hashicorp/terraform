@@ -192,17 +192,16 @@ type PlanOpts struct {
 	// the caller. The only consumer of this field is the stacks runtime "ephemeral_module" block.
 	//
 	// The callback function is called at most once, only after every other node in the plan walk
-	// completed without errors, and is passed a scope that evaluates expressions in the
-	// root module based on the result of the walk. The walk then blocks until the returned
-	// channel is closed, or until [Context.Stop] is called, after which, the ephemeral resources
-	// will be closed.
+	// completed without errors, and is passed the root module's ephemeral outputs, including their
+	// marks. The walk then blocks until the returned channel is closed, or until [Context.Stop]
+	// is called, after which the ephemeral resources will be closed.
 	//
 	// If the walk encounters errors the function is never called, and the
 	// diagnostics are returned from the plan operation as usual.
 	//
 	// The plan operation does not return until the channel is released, so
-	// callers must run it concurrently with whatever consumes the scope.
-	EphemeralHold func(scope *lang.Scope) <-chan struct{}
+	// callers must run it concurrently with whatever consumes the outputs.
+	EphemeralHold func(outputs map[string]cty.Value) <-chan struct{}
 }
 
 // Plan generates an execution plan by comparing the given configuration

@@ -9,12 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/zclconf/go-cty/cty"
 
 	"github.com/hashicorp/terraform/internal/addrs"
 	"github.com/hashicorp/terraform/internal/configs"
 	"github.com/hashicorp/terraform/internal/configs/configschema"
-	"github.com/hashicorp/terraform/internal/lang"
+	"github.com/hashicorp/terraform/internal/lang/marks"
 	"github.com/hashicorp/terraform/internal/plans"
 	"github.com/hashicorp/terraform/internal/providers"
 	testing_provider "github.com/hashicorp/terraform/internal/providers/testing"
@@ -29,9 +30,9 @@ func TestContext2Plan_EphemeralHold(t *testing.T) {
 	h := newEphemeralHoldTest(t)
 
 	type heldState struct {
-		value  cty.Value
-		opens  int32
-		closes int32
+		outputs map[string]cty.Value
+		opens   int32
+		closes  int32
 	}
 	held := make(chan heldState, 1)
 	release := make(chan struct{})
@@ -40,9 +41,8 @@ func TestContext2Plan_EphemeralHold(t *testing.T) {
 		opts := &PlanOpts{
 			Mode:                      plans.NormalMode,
 			AllowRootEphemeralOutputs: true,
-			EphemeralHold: func(scope *lang.Scope) <-chan struct{} {
-				v, _ := scope.Data.GetOutput(addrs.OutputValue{Name: "value"}, tfdiags.SourceRange{})
-				held <- heldState{value: v, opens: h.opens.Load(), closes: h.closes.Load()}
+			EphemeralHold: func(outputs map[string]cty.Value) <-chan struct{} {
+				held <- heldState{outputs: outputs, opens: h.opens.Load(), closes: h.closes.Load()}
 				return release
 			},
 		}
@@ -59,8 +59,12 @@ func TestContext2Plan_EphemeralHold(t *testing.T) {
 	case <-time.After(ephemeralHoldTestTimeout):
 		t.Fatal("timed out waiting for the callback")
 	}
-	if got, _ := state.value.Unmark(); !got.RawEquals(cty.StringVal("secret")) {
-		t.Errorf("wrong output value %#v", got)
+	wantOutputs := map[string]cty.Value{
+		"value":           cty.StringVal("secret").Mark(marks.Ephemeral),
+		"sensitive_value": cty.StringVal("sensitive-secret").Mark(marks.Ephemeral).Mark(marks.Sensitive),
+	}
+	if diff := cmp.Diff(wantOutputs, state.outputs, valueComparer); diff != "" {
+		t.Errorf("wrong outputs (-want +got):\n%s", diff)
 	}
 	if state.opens != 1 || state.closes != 0 {
 		t.Errorf("at callback time, ephemeral resource was already closed: opens=%d closes=%d", state.opens, state.closes)
@@ -101,7 +105,7 @@ func TestContext2Plan_EphemeralHold_nilChannel(t *testing.T) {
 	opts := &PlanOpts{
 		Mode:                      plans.NormalMode,
 		AllowRootEphemeralOutputs: true,
-		EphemeralHold: func(*lang.Scope) <-chan struct{} {
+		EphemeralHold: func(map[string]cty.Value) <-chan struct{} {
 			called = true
 			return nil
 		},
@@ -123,7 +127,7 @@ func TestContext2Plan_EphemeralHold_stop(t *testing.T) {
 	opts := &PlanOpts{
 		Mode:                      plans.NormalMode,
 		AllowRootEphemeralOutputs: true,
-		EphemeralHold: func(*lang.Scope) <-chan struct{} {
+		EphemeralHold: func(map[string]cty.Value) <-chan struct{} {
 			go func() {
 				h.ctx.Stop()
 				close(stopped)
@@ -154,7 +158,7 @@ func TestContext2Plan_EphemeralHold_walkErrors(t *testing.T) {
 	opts := &PlanOpts{
 		Mode:                      plans.NormalMode,
 		AllowRootEphemeralOutputs: true,
-		EphemeralHold: func(*lang.Scope) <-chan struct{} {
+		EphemeralHold: func(map[string]cty.Value) <-chan struct{} {
 			// This callback won't be executed as the ephemeral resource will produce a diagnostic
 			called = true
 			return nil
@@ -183,8 +187,11 @@ output "value" {
 	opts := &PlanOpts{
 		Mode:                      plans.NormalMode,
 		AllowRootEphemeralOutputs: true,
-		EphemeralHold: func(*lang.Scope) <-chan struct{} {
+		EphemeralHold: func(outputs map[string]cty.Value) <-chan struct{} {
 			called = true
+			if len(outputs) != 0 {
+				t.Errorf("expected no ephemeral outputs, got %#v", outputs)
+			}
 			return nil
 		},
 	}
@@ -214,6 +221,16 @@ ephemeral "ephem_resource" "data" {}
 output "value" {
   ephemeral = true
   value     = ephemeral.ephem_resource.data.value
+}
+
+output "sensitive_value" {
+  ephemeral = true
+  sensitive = true
+  value     = "sensitive-${ephemeral.ephem_resource.data.value}"
+}
+
+output "excluded" {
+  value = "not-ephemeral"
 }
 `,
 		}),

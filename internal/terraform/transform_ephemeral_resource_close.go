@@ -6,9 +6,10 @@ package terraform
 import (
 	"log"
 
+	"github.com/zclconf/go-cty/cty"
+
 	"github.com/hashicorp/terraform/internal/addrs"
 	"github.com/hashicorp/terraform/internal/dag"
-	"github.com/hashicorp/terraform/internal/lang"
 )
 
 // ephemeralResourceCloseTransformer is a graph transformer that inserts a
@@ -28,12 +29,12 @@ type ephemeralResourceCloseTransformer struct {
 
 	// hold is a callback function that, when provided, informs this transformer to
 	// add the [nodeEphemeralHold] node to the graph. This node calls the callback function
-	// with the root module scope and guarantees that the ephemeral data will be kept valid until
-	// the release channel is closed.
+	// with the root ephemeral outputs and guarantees that the ephemeral data will
+	// be kept valid until the release channel is closed.
 	//
 	// When nil, no hold node is added and each close node only depends on the
 	// consumers of its own ephemeral resource.
-	hold func(scope *lang.Scope) <-chan struct{}
+	hold func(outputs map[string]cty.Value) <-chan struct{}
 }
 
 func (t *ephemeralResourceCloseTransformer) Transform(g *Graph) error {

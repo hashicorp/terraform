@@ -7,10 +7,11 @@ import (
 	"log"
 	"slices"
 
+	"github.com/zclconf/go-cty/cty"
+
 	"github.com/hashicorp/terraform/internal/addrs"
 	"github.com/hashicorp/terraform/internal/configs"
 	"github.com/hashicorp/terraform/internal/dag"
-	"github.com/hashicorp/terraform/internal/lang"
 	"github.com/hashicorp/terraform/internal/moduletest/mocking"
 	"github.com/hashicorp/terraform/internal/policy"
 	"github.com/hashicorp/terraform/internal/providers"
@@ -124,7 +125,7 @@ type PlanGraphBuilder struct {
 	// ephemeral resources) running until the returned channel is closed.
 	//
 	// See [PlanOpts.EphemeralHold]
-	EphemeralHold func(scope *lang.Scope) <-chan struct{}
+	EphemeralHold func(outputs map[string]cty.Value) <-chan struct{}
 
 	// If true, the graph builder will generate a query plan instead of a
 	// normal plan. This is used for the "terraform query" command.
