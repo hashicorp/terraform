@@ -83,12 +83,14 @@ func TestStateReplaceProvider(t *testing.T) {
 					View: view,
 					testingOverrides: &testingOverrides{
 						// Respond to the interactive approval prompt
-						UIInput: tfui.NewUIInputForTests(tfui.UIInputOptions{
-							Reader: nil,
-							Writer: streams.Stdout.File,
-						}, nil, map[string]string{
-							"replace-provider": "yes",
-						}),
+						UIInput: tfui.NewUIInputForTestsWithWriter(
+							t,
+							tfui.UIInputOptions{},
+							map[string]string{
+								"replace-provider": "yes",
+							},
+							streams.Stdout.File,
+						),
 					},
 				},
 			},
@@ -199,12 +201,14 @@ Successfully replaced provider for 2 resources.
 					View: view,
 					testingOverrides: &testingOverrides{
 						// Respond to the interactive approval prompt
-						UIInput: tfui.NewUIInputForTests(tfui.UIInputOptions{
-							Reader: nil,
-							Writer: streams.Stdout.File,
-						}, nil, map[string]string{
-							"replace-provider": "no",
-						}),
+						UIInput: tfui.NewUIInputForTestsWithWriter(
+							t,
+							tfui.UIInputOptions{},
+							map[string]string{
+								"replace-provider": "no",
+							},
+							streams.Stdout.File,
+						),
 					},
 				},
 			},
@@ -262,10 +266,12 @@ Cancelled replacing providers.
 					View: view,
 					testingOverrides: &testingOverrides{
 						// Respond to the interactive approval prompt
-						UIInput: tfui.NewUIInputForTests(tfui.UIInputOptions{
-							Reader: bytes.NewBufferString("no\n"),
-							Writer: streams.Stdout.File,
-						}, nil, nil),
+						UIInput: tfui.NewUIInputForTests(
+							t,
+							tfui.UIInputOptions{},
+							map[string]string{
+								"replace-provider": "no",
+							}),
 					},
 				},
 			},
@@ -437,12 +443,14 @@ func TestStateReplaceProvider_stateStore(t *testing.T) {
 					},
 
 					// Respond to the interactive approval prompt
-					UIInput: tfui.NewUIInputForTests(tfui.UIInputOptions{
-						Reader: nil,
-						Writer: streams.Stdout.File,
-					}, nil, map[string]string{
-						"replace-provider": "yes",
-					}),
+					UIInput: tfui.NewUIInputForTestsWithWriter(
+						t,
+						tfui.UIInputOptions{},
+						map[string]string{
+							"replace-provider": "yes",
+						},
+						streams.Stdout.File,
+					),
 				},
 				View: view,
 			},
@@ -661,12 +669,14 @@ func TestStateReplaceProvider_checkRequiredVersion(t *testing.T) {
 				View: view,
 				testingOverrides: &testingOverrides{
 					// Respond to the interactive approval prompt
-					UIInput: tfui.NewUIInputForTests(tfui.UIInputOptions{
-						Reader: nil,
-						Writer: streams.Stdout.File,
-					}, nil, map[string]string{
-						"replace-provider": "yes",
-					}),
+					UIInput: tfui.NewUIInputForTestsWithWriter(
+						t,
+						tfui.UIInputOptions{},
+						map[string]string{
+							"replace-provider": "yes",
+						},
+						streams.Stdout.File,
+					),
 				},
 			},
 		},

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"testing"
 	"unicode"
 
 	"github.com/bgentry/speakeasy"
@@ -36,7 +37,6 @@ type uIInput struct {
 	Writer io.Writer
 
 	// Test input responses for automated testing.
-	testInputResponse    []string
 	testInputResponseMap map[string]string
 
 	listening int32
@@ -62,46 +62,48 @@ type InputRequesterForTest interface {
 
 	// Used for integration testing external to the ui package.
 	RemainingTestInputResponses() map[string]string
-
-	// Used for testing internal to the ui package.
-	getListening() int32
 }
 
 type UIInputOptions struct {
 	Colorize *colorstring.Colorize
-	Reader   io.Reader
-	Writer   io.Writer
 }
 
 func NewUIInput(opts UIInputOptions) InputRequester {
 	i := &uIInput{
 		Colorize: opts.Colorize,
-		Reader:   opts.Reader,
-		Writer:   opts.Writer,
 	}
 
 	i.once.Do(i.init)
 
-	// If a Reader or Writer wasn't provided, fall back to the OS standard streams.
-	r := i.Reader
-	w := i.Writer
-	if r == nil {
-		r = os.Stdin
-	}
-	if w == nil {
-		w = os.Stdout
-	}
-
-	i.Reader = r
-	i.Writer = w
+	// Always use stdin/stdout for input and output when
+	// the CLI is used in non-test scenarios.
+	i.Reader = os.Stdin
+	i.Writer = os.Stdout
 
 	return i
 }
 
-func NewUIInputForTests(opts UIInputOptions, testInputResponse []string, testInputResponseMap map[string]string) InputRequesterForTest {
+// NewUIInputForTests creates a new UI input instance for testing purposes, using the provided test input responses.
+func NewUIInputForTests(t *testing.T, opts UIInputOptions, testInputResponseMap map[string]string) InputRequesterForTest {
 	i := NewUIInput(opts).(*uIInput)
-	i.testInputResponse = testInputResponse
+
+	// Leave i.Reader set as stdin; tests will fail due to receiving only EOF input.
+
+	i.Writer = io.Discard // Use NewUIInputForTestsWithWriter if output shouldn't be discarded
+
+	// Input will be read from this map, instead of from stdin
 	i.testInputResponseMap = testInputResponseMap
+
+	return i
+}
+
+// NewUIInputForTests creates a new UI input instance for testing purposes, using the provided test input responses.
+// Also, prompts shown to the user will be printed to the provided writer.
+func NewUIInputForTestsWithWriter(t *testing.T, opts UIInputOptions, testInputResponseMap map[string]string, w io.Writer) InputRequesterForTest {
+	i := NewUIInputForTests(t, opts, testInputResponseMap).(*uIInput)
+
+	// Output usually written to stdout will go to this test-provided writer.
+	i.Writer = w
 
 	return i
 }
@@ -110,11 +112,6 @@ func NewUIInputForTests(opts UIInputOptions, testInputResponse []string, testInp
 func (i *uIInput) RemainingTestInputResponses() map[string]string {
 	// Entries are deleted as they are consumed.
 	return i.testInputResponseMap
-}
-
-// Implements InputRequesterForTest.
-func (i *uIInput) getListening() int32 {
-	return atomic.LoadInt32(&i.listening)
 }
 
 // Implements terraform.UIInput.
@@ -159,21 +156,8 @@ func (i *uIInput) Input(ctx context.Context, opts *terraform.InputOpts) (string,
 		return "", err
 	}
 
-	// If we have test results, return those. testInputResponse is the
-	// "old" way of doing it and we should remove that.
-	if len(i.testInputResponse) != 0 {
-		v := i.testInputResponse[0]
-		i.testInputResponse = i.testInputResponse[1:]
-
-		// Print a newline so that any further output starts properly
-		// on a new line.
-		fmt.Fprintln(i.Writer)
-
-		return v, nil
-	}
-
-	// testInputResponseMap is the new way for test responses, based on
-	// the query ID.
+	// testInputResponseMap is used for tests' mocked responses to prompts.
+	// These are based on the query ID.
 	if len(i.testInputResponseMap) != 0 {
 		v, ok := i.testInputResponseMap[opts.Id]
 		if !ok {
