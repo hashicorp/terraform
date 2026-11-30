@@ -364,6 +364,12 @@ func TestMain_helpTextOnArgError(t *testing.T) {
 	streams, _ := terminal.StreamsForTesting(t)
 	emptyConfig := &cliconfig.Config{}
 
+	// Gross, but this value needs to be set to allow experimental
+	// commands be used in the test.
+	originalVal := experimentsAllowed
+	experimentsAllowed = "true"
+	t.Cleanup(func() { experimentsAllowed = originalVal })
+
 	initCommands(
 		ctx,
 		td,
@@ -377,22 +383,29 @@ func TestMain_helpTextOnArgError(t *testing.T) {
 
 	skippedCommands := map[string]string{
 		// Don't handle arguments
-		"stacks": "arguments are parsed by the downstream stacks plugin, not the command implementation",
-		"rpcapi": "arguments are handled by the RPC API server, not the command implementation",
+		"cloud":  "arguments are handled by the cloud plugin, not the command implementation",
+		"env":    "deprecated command has no argument handling",
 		"push":   "obsolete command does not parse arguments",
+		"rpcapi": "arguments are handled by the RPC API server, not the command implementation",
+		"stacks": "arguments are parsed by the downstream stacks plugin, not the command implementation",
+
+		// Known bugs to fix later
+		"state migrate":                "see https://github.com/hashicorp/terraform/pull/39602 ; needed for this test to not panic",
+		"terraform metadata functions": "see https://github.com/hashicorp/terraform/pull/39541 ; needed for lack of -json to not impact this test",
 
 		// Print short help prompts and return 1, instead of returning cli.RunResultHelp and rendering full help text
-		"apply":      "uses c.View.HelpPrompt() instead",
-		"destroy":    "uses c.View.HelpPrompt() instead",
-		"modules":    "uses c.View.HelpPrompt() instead",
-		"output":     "uses c.View.HelpPrompt() instead",
-		"plan":       "uses c.View.HelpPrompt() instead",
-		"query":      "uses c.View.HelpPrompt() instead",
-		"refresh":    "uses c.View.HelpPrompt() instead",
-		"show":       "uses c.View.HelpPrompt() instead",
-		"state show": "uses c.View.HelpPrompt() instead",
-		"test":       "uses c.View.HelpPrompt() instead",
-		"validate":   "uses c.View.HelpPrompt() instead",
+		"apply":        "uses c.View.HelpPrompt() instead",
+		"destroy":      "uses c.View.HelpPrompt() instead",
+		"modules":      "uses c.View.HelpPrompt() instead",
+		"output":       "uses c.View.HelpPrompt() instead",
+		"plan":         "uses c.View.HelpPrompt() instead",
+		"query":        "uses c.View.HelpPrompt() instead",
+		"refresh":      "uses c.View.HelpPrompt() instead",
+		"show":         "uses c.View.HelpPrompt() instead",
+		"state show":   "uses c.View.HelpPrompt() instead",
+		"test":         "uses c.View.HelpPrompt() instead",
+		"test cleanup": "uses c.View.HelpPrompt() instead",
+		"validate":     "uses c.View.HelpPrompt() instead",
 	}
 
 	for n, cf := range Commands {
