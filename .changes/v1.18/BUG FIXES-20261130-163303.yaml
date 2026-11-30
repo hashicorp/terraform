@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'stacks: Fixed a bug where an ephemeral value referenced in a for_each attribute would cause a panic.'
+time: 2026-11-30T16:33:03.5639-05:00
+custom:
+    Issue: "39603"
