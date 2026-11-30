@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -65,11 +66,12 @@ func TestApply(t *testing.T) {
 	}
 
 	tcs := map[string]struct {
-		path   string
-		skip   bool
-		state  *stackstate.State
-		store  *stacks_testing_provider.ResourceStore
-		cycles []TestCycle
+		path    string
+		skip    bool
+		state   *stackstate.State
+		store   *stacks_testing_provider.ResourceStore
+		authVal string
+		cycles  []TestCycle
 	}{
 		"built-in provider used not present in required": {
 			path: "with-built-in-provider",
@@ -2380,9 +2382,45 @@ After applying this plan, Terraform will no longer manage these objects. You wil
 				},
 			},
 		},
+		"ephemeral-module-features": {
+			path: "ephemeral-module-features",
+			// Populated by the credentials ephemeral module which uses a bunch of
+			// different Terraform module language features.
+			authVal: "secret",
+			store: stacks_testing_provider.NewResourceStoreBuilder().
+				AddResource("credential-keys", cty.ObjectVal(map[string]cty.Value{
+					"id":    cty.StringVal("credential-keys"),
+					"value": cty.StringVal("a,b"),
+				})).
+				Build(),
+			cycles: []TestCycle{
+				{
+					wantAppliedChanges: []stackstate.AppliedChange{
+						&stackstate.AppliedChangeComponentInstance{
+							ComponentAddr:         mustAbsComponent("component.consumer"),
+							ComponentInstanceAddr: mustAbsComponentInstance("component.consumer"),
+							OutputValues:          make(map[addrs.OutputValue]cty.Value),
+							InputVariables:        make(map[addrs.InputVariable]cty.Value),
+						},
+						&stackstate.AppliedChangeResourceInstanceObject{
+							ResourceInstanceObjectAddr: mustAbsResourceInstanceObject("component.consumer.testing_resource.authenticated"),
+							NewStateSrc: &states.ResourceInstanceObjectSrc{
+								AttrsJSON: mustMarshalJSONAttrs(map[string]interface{}{
+									"id":    "authenticated-consumer",
+									"value": "authenticated",
+								}),
+								Status:       states.ObjectReady,
+								Dependencies: make([]addrs.ConfigResource, 0),
+							},
+							ProviderConfigAddr: mustDefaultRootProvider("testing"),
+							Schema:             stacks_testing_provider.TestingResourceSchema,
+						},
+					},
+				},
+			},
+		},
 		"ephemeral-module-outputs": {
 			path: "ephemeral-module-output",
-			skip: true, // TODO(issues/37822): Enable this.
 			cycles: []TestCycle{
 				{
 					wantPlannedChanges: []stackplan.PlannedChange{
@@ -2390,27 +2428,34 @@ After applying this plan, Terraform will no longer manage these objects. You wil
 							Applyable: true,
 						},
 						&stackplan.PlannedChangeComponentInstance{
-							Addr:                mustAbsComponentInstance("component.ephemeral_in"),
-							PlanApplyable:       false,
-							PlanComplete:        true,
-							Action:              plans.Create,
-							RequiredComponents:  collections.NewSet(mustAbsComponent("component.ephemeral_out")),
-							PlannedInputValues:  make(map[string]plans.DynamicValue),
-							PlannedOutputValues: make(map[string]cty.Value),
-							PlannedCheckResults: new(states.CheckResults),
-							PlanTimestamp:       fakePlanTimestamp,
+							Addr:                    mustAbsComponentInstance("component.in"),
+							PlanApplyable:           true,
+							PlanComplete:            true,
+							Action:                  plans.Create,
+							ApplyTimeInputVariables: collections.NewSetCmp("input"),
+							PlannedInputValues:      make(map[string]plans.DynamicValue),
+							PlannedOutputValues:     make(map[string]cty.Value),
+							PlannedCheckResults:     new(states.CheckResults),
+							PlanTimestamp:           fakePlanTimestamp,
 						},
-						&stackplan.PlannedChangeComponentInstance{
-							Addr:               mustAbsComponentInstance("component.ephemeral_out"),
-							PlanApplyable:      false,
-							PlanComplete:       true,
-							Action:             plans.Create,
-							PlannedInputValues: make(map[string]plans.DynamicValue),
-							PlannedOutputValues: map[string]cty.Value{
-								"value": cty.DynamicVal, // ephemeral
+						&stackplan.PlannedChangeResourceInstancePlanned{
+							ResourceInstanceObjectAddr: mustAbsResourceInstanceObject("component.in.testing_write_only_resource.resource"),
+							ChangeSrc: &plans.ResourceInstanceChangeSrc{
+								Addr:         mustAbsResourceInstance("testing_write_only_resource.resource"),
+								PrevRunAddr:  mustAbsResourceInstance("testing_write_only_resource.resource"),
+								ProviderAddr: mustDefaultRootProvider("testing"),
+								ChangeSrc: plans.ChangeSrc{
+									Action: plans.Create,
+									Before: mustPlanDynamicValue(cty.NullVal(cty.DynamicPseudoType)),
+									After: mustPlanDynamicValue(cty.ObjectVal(map[string]cty.Value{
+										"id":         cty.StringVal("8453e0fa5aa2"),
+										"value":      cty.NullVal(cty.String),
+										"write_only": cty.NullVal(cty.String),
+									})),
+								},
 							},
-							PlannedCheckResults: new(states.CheckResults),
-							PlanTimestamp:       fakePlanTimestamp,
+							ProviderConfigAddr: mustDefaultRootProvider("testing"),
+							Schema:             stacks_testing_provider.WriteOnlyResourceSchema,
 						},
 						&stackplan.PlannedChangeHeader{
 							TerraformVersion: version.SemVer,
@@ -2421,26 +2466,764 @@ After applying this plan, Terraform will no longer manage these objects. You wil
 					},
 					wantAppliedChanges: []stackstate.AppliedChange{
 						&stackstate.AppliedChangeComponentInstance{
-							ComponentAddr:         mustAbsComponent("component.ephemeral_in"),
-							ComponentInstanceAddr: mustAbsComponentInstance("component.ephemeral_in"),
-							Dependencies: collections.NewSet[stackaddrs.AbsComponent](
-								mustAbsComponent("component.ephemeral_out"),
-							),
-							OutputValues: make(map[addrs.OutputValue]cty.Value),
+							ComponentAddr:         mustAbsComponent("component.in"),
+							ComponentInstanceAddr: mustAbsComponentInstance("component.in"),
+							OutputValues:          make(map[addrs.OutputValue]cty.Value),
 							InputVariables: map[addrs.InputVariable]cty.Value{
-								mustInputVariable("input"): cty.UnknownVal(cty.String), // ephemeral
+								mustInputVariable("input"): cty.NullVal(cty.String), // ephemeral
 							},
 						},
-						&stackstate.AppliedChangeComponentInstance{
-							ComponentAddr:         mustAbsComponent("component.ephemeral_out"),
-							ComponentInstanceAddr: mustAbsComponentInstance("component.ephemeral_out"),
-							Dependents: collections.NewSet[stackaddrs.AbsComponent](
-								mustAbsComponent("component.ephemeral_in"),
-							),
-							OutputValues:   make(map[addrs.OutputValue]cty.Value),
-							InputVariables: make(map[addrs.InputVariable]cty.Value),
+						&stackstate.AppliedChangeResourceInstanceObject{
+							ResourceInstanceObjectAddr: mustAbsResourceInstanceObject("component.in.testing_write_only_resource.resource"),
+							NewStateSrc: &states.ResourceInstanceObjectSrc{
+								AttrsJSON: mustMarshalJSONAttrs(map[string]any{
+									"id":         "8453e0fa5aa2",
+									"value":      nil,
+									"write_only": nil,
+								}),
+								Status:       states.ObjectReady,
+								Dependencies: make([]addrs.ConfigResource, 0),
+							},
+							ProviderConfigAddr: mustDefaultRootProvider("testing"),
+							Schema:             stacks_testing_provider.WriteOnlyResourceSchema,
 						},
 					},
+				},
+			},
+		},
+		"ephemeral-module-output-to-provider": {
+			path:    "ephemeral-module-output-to-provider",
+			authVal: "secret", // populated by ephemeral.testing_resource
+			cycles: []TestCycle{
+				{
+					wantPlannedChanges: []stackplan.PlannedChange{
+						&stackplan.PlannedChangeApplyable{
+							Applyable: true,
+						},
+						&stackplan.PlannedChangeComponentInstance{
+							Addr:                mustAbsComponentInstance("component.in"),
+							PlanApplyable:       true,
+							PlanComplete:        true,
+							Action:              plans.Create,
+							PlannedInputValues:  make(map[string]plans.DynamicValue),
+							PlannedOutputValues: make(map[string]cty.Value),
+							PlannedCheckResults: new(states.CheckResults),
+							PlanTimestamp:       fakePlanTimestamp,
+						},
+						&stackplan.PlannedChangeResourceInstancePlanned{
+							ResourceInstanceObjectAddr: mustAbsResourceInstanceObject("component.in.testing_resource.resource"),
+							ChangeSrc: &plans.ResourceInstanceChangeSrc{
+								Addr:         mustAbsResourceInstance("testing_resource.resource"),
+								PrevRunAddr:  mustAbsResourceInstance("testing_resource.resource"),
+								ProviderAddr: mustDefaultRootProvider("testing"),
+								ChangeSrc: plans.ChangeSrc{
+									Action: plans.Create,
+									Before: mustPlanDynamicValue(cty.NullVal(cty.Object(map[string]cty.Type{
+										"id":    cty.String,
+										"value": cty.String,
+									}))),
+									After: mustPlanDynamicValue(cty.ObjectVal(map[string]cty.Value{
+										"id":    cty.StringVal("auth-success"),
+										"value": cty.NullVal(cty.String),
+									})),
+								},
+							},
+							ProviderConfigAddr: mustDefaultRootProvider("testing"),
+							Schema:             stacks_testing_provider.TestingResourceSchema,
+						},
+						&stackplan.PlannedChangeHeader{
+							TerraformVersion: version.SemVer,
+						},
+						&stackplan.PlannedChangePlannedTimestamp{
+							PlannedTimestamp: fakePlanTimestamp,
+						},
+					},
+					wantAppliedChanges: []stackstate.AppliedChange{
+						&stackstate.AppliedChangeComponentInstance{
+							ComponentAddr:         mustAbsComponent("component.in"),
+							ComponentInstanceAddr: mustAbsComponentInstance("component.in"),
+							OutputValues:          make(map[addrs.OutputValue]cty.Value),
+							InputVariables:        map[addrs.InputVariable]cty.Value{},
+						},
+						&stackstate.AppliedChangeResourceInstanceObject{
+							ResourceInstanceObjectAddr: mustAbsResourceInstanceObject("component.in.testing_resource.resource"),
+							NewStateSrc: &states.ResourceInstanceObjectSrc{
+								AttrsJSON: mustMarshalJSONAttrs(map[string]interface{}{
+									"id":    "auth-success",
+									"value": nil,
+								}),
+								Status: states.ObjectReady,
+							},
+							ProviderConfigAddr: mustDefaultRootProvider("testing"),
+							Schema:             stacks_testing_provider.TestingResourceSchema,
+						},
+					},
+				},
+				{
+					path: "ephemeral-module-output-to-provider-removed",
+					wantAppliedChanges: []stackstate.AppliedChange{
+						&stackstate.AppliedChangeComponentInstanceRemoved{
+							ComponentAddr:         mustAbsComponent("component.in"),
+							ComponentInstanceAddr: mustAbsComponentInstance("component.in"),
+						},
+						&stackstate.AppliedChangeResourceInstanceObject{
+							ResourceInstanceObjectAddr: mustAbsResourceInstanceObject("component.in.testing_resource.resource"),
+							ProviderConfigAddr:         mustDefaultRootProvider("testing"),
+						},
+					},
+				},
+			},
+		},
+		"ephemeral-expanded-module-to-provider": {
+			path:    "ephemeral-expanded-module-to-provider",
+			authVal: "secret", // populated by ephemeral.testing_resource
+			cycles: []TestCycle{
+				{
+					wantPlannedChanges: []stackplan.PlannedChange{
+						&stackplan.PlannedChangeApplyable{
+							Applyable: true,
+						},
+						&stackplan.PlannedChangeComponentInstance{
+							Addr:                    mustAbsComponentInstance("component.in[\"a\"]"),
+							PlanApplyable:           true,
+							PlanComplete:            true,
+							Action:                  plans.Create,
+							ApplyTimeInputVariables: collections.NewSetCmp[string](),
+							PlannedInputValues:      map[string]plans.DynamicValue{"id": mustPlanDynamicValueDynamicType(cty.StringVal("a"))},
+							PlannedInputValueMarks:  map[string][]cty.PathValueMarks{"id": nil},
+							PlannedOutputValues:     make(map[string]cty.Value),
+							PlannedCheckResults:     new(states.CheckResults),
+							PlanTimestamp:           fakePlanTimestamp,
+						},
+						&stackplan.PlannedChangeResourceInstancePlanned{
+							ResourceInstanceObjectAddr: mustAbsResourceInstanceObject("component.in[\"a\"].testing_resource.resource"),
+							ChangeSrc: &plans.ResourceInstanceChangeSrc{
+								Addr:         mustAbsResourceInstance("testing_resource.resource"),
+								PrevRunAddr:  mustAbsResourceInstance("testing_resource.resource"),
+								ProviderAddr: mustDefaultRootProvider("testing"),
+								ChangeSrc: plans.ChangeSrc{
+									Action: plans.Create,
+									Before: mustPlanDynamicValue(cty.NullVal(cty.Object(map[string]cty.Type{
+										"id":    cty.String,
+										"value": cty.String,
+									}))),
+									After: mustPlanDynamicValue(cty.ObjectVal(map[string]cty.Value{
+										"id":    cty.StringVal("a"),
+										"value": cty.NullVal(cty.String),
+									})),
+								},
+								RequiredReplace: cty.NewPathSet(),
+							},
+							ProviderConfigAddr: mustDefaultRootProvider("testing"),
+							Schema:             stacks_testing_provider.TestingResourceSchema,
+						},
+						&stackplan.PlannedChangeComponentInstance{
+							Addr:                    mustAbsComponentInstance("component.in[\"b\"]"),
+							PlanApplyable:           true,
+							PlanComplete:            true,
+							Action:                  plans.Create,
+							ApplyTimeInputVariables: collections.NewSetCmp[string](),
+							PlannedInputValues:      map[string]plans.DynamicValue{"id": mustPlanDynamicValueDynamicType(cty.StringVal("b"))},
+							PlannedInputValueMarks:  map[string][]cty.PathValueMarks{"id": nil},
+							PlannedOutputValues:     make(map[string]cty.Value),
+							PlannedCheckResults:     new(states.CheckResults),
+							PlanTimestamp:           fakePlanTimestamp,
+						},
+						&stackplan.PlannedChangeResourceInstancePlanned{
+							ResourceInstanceObjectAddr: mustAbsResourceInstanceObject("component.in[\"b\"].testing_resource.resource"),
+							ChangeSrc: &plans.ResourceInstanceChangeSrc{
+								Addr:         mustAbsResourceInstance("testing_resource.resource"),
+								PrevRunAddr:  mustAbsResourceInstance("testing_resource.resource"),
+								ProviderAddr: mustDefaultRootProvider("testing"),
+								ChangeSrc: plans.ChangeSrc{
+									Action: plans.Create,
+									Before: mustPlanDynamicValue(cty.NullVal(cty.Object(map[string]cty.Type{
+										"id":         cty.String,
+										"value":      cty.String,
+										"write_only": cty.String,
+									}))),
+									After: mustPlanDynamicValue(cty.ObjectVal(map[string]cty.Value{
+										"id":    cty.StringVal("b"),
+										"value": cty.NullVal(cty.String),
+									})),
+								},
+								RequiredReplace: cty.NewPathSet(),
+							},
+							ProviderConfigAddr: mustDefaultRootProvider("testing"),
+							Schema:             stacks_testing_provider.TestingResourceSchema,
+						},
+						&stackplan.PlannedChangeHeader{
+							TerraformVersion: version.SemVer,
+						},
+						&stackplan.PlannedChangePlannedTimestamp{
+							PlannedTimestamp: fakePlanTimestamp,
+						},
+						&stackplan.PlannedChangeRootInputValue{
+							Addr:   mustStackInputVariable("provider_set"),
+							Action: plans.Create,
+							Before: cty.NullVal(cty.DynamicPseudoType),
+							After:  cty.SetVal([]cty.Value{cty.StringVal("a"), cty.StringVal("b")}),
+						},
+					},
+					wantAppliedChanges: []stackstate.AppliedChange{
+						&stackstate.AppliedChangeComponentInstance{
+							ComponentAddr:         mustAbsComponent("component.in"),
+							ComponentInstanceAddr: mustAbsComponentInstance("component.in[\"a\"]"),
+							Dependents:            collections.NewSet[stackaddrs.AbsComponent](),
+							OutputValues:          make(map[addrs.OutputValue]cty.Value),
+							InputVariables: map[addrs.InputVariable]cty.Value{
+								mustInputVariable("id"): cty.StringVal("a"),
+							},
+						},
+						&stackstate.AppliedChangeResourceInstanceObject{
+							ResourceInstanceObjectAddr: mustAbsResourceInstanceObject("component.in[\"a\"].testing_resource.resource"),
+							NewStateSrc: &states.ResourceInstanceObjectSrc{
+								AttrsJSON: mustMarshalJSONAttrs(map[string]interface{}{
+									"id":    "a",
+									"value": nil,
+								}),
+								Status: states.ObjectReady,
+							},
+							ProviderConfigAddr: mustDefaultRootProvider("testing"),
+							Schema:             stacks_testing_provider.TestingResourceSchema,
+						},
+						&stackstate.AppliedChangeComponentInstance{
+							ComponentAddr:         mustAbsComponent("component.in"),
+							ComponentInstanceAddr: mustAbsComponentInstance("component.in[\"b\"]"),
+							Dependents:            collections.NewSet[stackaddrs.AbsComponent](),
+							OutputValues:          make(map[addrs.OutputValue]cty.Value),
+							InputVariables: map[addrs.InputVariable]cty.Value{
+								mustInputVariable("id"): cty.StringVal("b"),
+							},
+						},
+						&stackstate.AppliedChangeResourceInstanceObject{
+							ResourceInstanceObjectAddr: mustAbsResourceInstanceObject("component.in[\"b\"].testing_resource.resource"),
+							NewStateSrc: &states.ResourceInstanceObjectSrc{
+								AttrsJSON: mustMarshalJSONAttrs(map[string]interface{}{
+									"id":    "b",
+									"value": nil,
+								}),
+								Status: states.ObjectReady,
+							},
+							ProviderConfigAddr: mustDefaultRootProvider("testing"),
+							Schema:             stacks_testing_provider.TestingResourceSchema,
+						},
+						&stackstate.AppliedChangeInputVariable{
+							Addr:  mustStackInputVariable("provider_set"),
+							Value: cty.SetVal([]cty.Value{cty.StringVal("a"), cty.StringVal("b")}),
+						},
+					},
+				},
+			},
+		},
+		"ephemeral-expanded-to-expanded": {
+			path: "ephemeral-expanded-to-expanded",
+			cycles: []TestCycle{
+				{
+					wantPlannedChanges: []stackplan.PlannedChange{
+						&stackplan.PlannedChangeApplyable{
+							Applyable: true,
+						},
+						&stackplan.PlannedChangeComponentInstance{
+							Addr:                    mustAbsComponentInstance("component.in[\"a\"]"),
+							PlanApplyable:           true,
+							PlanComplete:            true,
+							Action:                  plans.Create,
+							ApplyTimeInputVariables: collections.NewSetCmp("input"),
+							PlannedInputValues:      map[string]plans.DynamicValue{"id": mustPlanDynamicValueDynamicType(cty.StringVal("a"))},
+							PlannedInputValueMarks:  map[string][]cty.PathValueMarks{"id": nil},
+							PlannedOutputValues:     make(map[string]cty.Value),
+							PlannedCheckResults:     new(states.CheckResults),
+							PlanTimestamp:           fakePlanTimestamp,
+						},
+						&stackplan.PlannedChangeResourceInstancePlanned{
+							ResourceInstanceObjectAddr: mustAbsResourceInstanceObject("component.in[\"a\"].testing_write_only_resource.resource"),
+							ChangeSrc: &plans.ResourceInstanceChangeSrc{
+								Addr:         mustAbsResourceInstance("testing_write_only_resource.resource"),
+								PrevRunAddr:  mustAbsResourceInstance("testing_write_only_resource.resource"),
+								ProviderAddr: mustDefaultRootProvider("testing"),
+								ChangeSrc: plans.ChangeSrc{
+									Action: plans.Create,
+									Before: mustPlanDynamicValue(cty.NullVal(cty.Object(map[string]cty.Type{
+										"id":         cty.String,
+										"value":      cty.String,
+										"write_only": cty.String,
+									}))),
+									After: mustPlanDynamicValue(cty.ObjectVal(map[string]cty.Value{
+										"id":         cty.StringVal("a"),
+										"value":      cty.NullVal(cty.String),
+										"write_only": cty.NullVal(cty.String),
+									})),
+								},
+								RequiredReplace: cty.NewPathSet(),
+							},
+							ProviderConfigAddr: mustDefaultRootProvider("testing"),
+							Schema:             stacks_testing_provider.WriteOnlyResourceSchema,
+						},
+						&stackplan.PlannedChangeComponentInstance{
+							Addr:                    mustAbsComponentInstance("component.in[\"b\"]"),
+							PlanApplyable:           true,
+							PlanComplete:            true,
+							Action:                  plans.Create,
+							ApplyTimeInputVariables: collections.NewSetCmp("input"),
+							PlannedInputValues:      map[string]plans.DynamicValue{"id": mustPlanDynamicValueDynamicType(cty.StringVal("b"))},
+							PlannedInputValueMarks:  map[string][]cty.PathValueMarks{"id": nil},
+							PlannedOutputValues:     make(map[string]cty.Value),
+							PlannedCheckResults:     new(states.CheckResults),
+							PlanTimestamp:           fakePlanTimestamp,
+						},
+						&stackplan.PlannedChangeResourceInstancePlanned{
+							ResourceInstanceObjectAddr: mustAbsResourceInstanceObject("component.in[\"b\"].testing_write_only_resource.resource"),
+							ChangeSrc: &plans.ResourceInstanceChangeSrc{
+								Addr:         mustAbsResourceInstance("testing_write_only_resource.resource"),
+								PrevRunAddr:  mustAbsResourceInstance("testing_write_only_resource.resource"),
+								ProviderAddr: mustDefaultRootProvider("testing"),
+								ChangeSrc: plans.ChangeSrc{
+									Action: plans.Create,
+									Before: mustPlanDynamicValue(cty.NullVal(cty.Object(map[string]cty.Type{
+										"id":         cty.String,
+										"value":      cty.String,
+										"write_only": cty.String,
+									}))),
+									After: mustPlanDynamicValue(cty.ObjectVal(map[string]cty.Value{
+										"id":         cty.StringVal("b"),
+										"value":      cty.NullVal(cty.String),
+										"write_only": cty.NullVal(cty.String),
+									})),
+								},
+								RequiredReplace: cty.NewPathSet(),
+							},
+							ProviderConfigAddr: mustDefaultRootProvider("testing"),
+							Schema:             stacks_testing_provider.WriteOnlyResourceSchema,
+						},
+						&stackplan.PlannedChangeHeader{
+							TerraformVersion: version.SemVer,
+						},
+						&stackplan.PlannedChangePlannedTimestamp{
+							PlannedTimestamp: fakePlanTimestamp,
+						},
+						&stackplan.PlannedChangeRootInputValue{
+							Addr:   mustStackInputVariable("provider_set"),
+							Action: plans.Create,
+							Before: cty.NullVal(cty.DynamicPseudoType),
+							After:  cty.SetVal([]cty.Value{cty.StringVal("a"), cty.StringVal("b")}),
+						},
+					},
+					wantAppliedChanges: []stackstate.AppliedChange{
+						&stackstate.AppliedChangeComponentInstance{
+							ComponentAddr:         mustAbsComponent("component.in"),
+							ComponentInstanceAddr: mustAbsComponentInstance("component.in[\"a\"]"),
+							Dependents:            collections.NewSet[stackaddrs.AbsComponent](),
+							OutputValues:          make(map[addrs.OutputValue]cty.Value),
+							InputVariables: map[addrs.InputVariable]cty.Value{
+								mustInputVariable("id"):    cty.StringVal("a"),
+								mustInputVariable("input"): cty.NullVal(cty.String),
+							},
+						},
+						&stackstate.AppliedChangeResourceInstanceObject{
+							ResourceInstanceObjectAddr: mustAbsResourceInstanceObject("component.in[\"a\"].testing_write_only_resource.resource"),
+							NewStateSrc: &states.ResourceInstanceObjectSrc{
+								AttrsJSON: mustMarshalJSONAttrs(map[string]interface{}{
+									"id":         "a",
+									"value":      nil,
+									"write_only": nil,
+								}),
+								Status: states.ObjectReady,
+							},
+							ProviderConfigAddr: mustDefaultRootProvider("testing"),
+							Schema:             stacks_testing_provider.WriteOnlyResourceSchema,
+						},
+						&stackstate.AppliedChangeComponentInstance{
+							ComponentAddr:         mustAbsComponent("component.in"),
+							ComponentInstanceAddr: mustAbsComponentInstance("component.in[\"b\"]"),
+							Dependents:            collections.NewSet[stackaddrs.AbsComponent](),
+							OutputValues:          make(map[addrs.OutputValue]cty.Value),
+							InputVariables: map[addrs.InputVariable]cty.Value{
+								mustInputVariable("id"):    cty.StringVal("b"),
+								mustInputVariable("input"): cty.NullVal(cty.String),
+							},
+						},
+						&stackstate.AppliedChangeResourceInstanceObject{
+							ResourceInstanceObjectAddr: mustAbsResourceInstanceObject("component.in[\"b\"].testing_write_only_resource.resource"),
+							NewStateSrc: &states.ResourceInstanceObjectSrc{
+								AttrsJSON: mustMarshalJSONAttrs(map[string]interface{}{
+									"id":         "b",
+									"value":      nil,
+									"write_only": nil,
+								}),
+								Status: states.ObjectReady,
+							},
+							ProviderConfigAddr: mustDefaultRootProvider("testing"),
+							Schema:             stacks_testing_provider.WriteOnlyResourceSchema,
+						},
+						&stackstate.AppliedChangeInputVariable{
+							Addr:  mustStackInputVariable("provider_set"),
+							Value: cty.SetVal([]cty.Value{cty.StringVal("a"), cty.StringVal("b")}),
+						},
+					},
+				},
+			},
+		},
+		"optional-input-marks": {
+			path: "optional-input-marks",
+			cycles: []TestCycle{
+				{
+					wantPlannedChanges: []stackplan.PlannedChange{
+						&stackplan.PlannedChangeApplyable{
+							Applyable: true,
+						},
+						&stackplan.PlannedChangeComponentInstance{
+							Addr:                    mustAbsComponentInstance("component.in"),
+							PlanApplyable:           true,
+							PlanComplete:            true,
+							Action:                  plans.Create,
+							ApplyTimeInputVariables: collections.NewSetCmp("ephemeral_input"),
+							PlannedInputValues: map[string]plans.DynamicValue{
+								"sensitive_input": mustPlanDynamicValueDynamicType(cty.StringVal("default-sensitive")),
+							},
+							PlannedInputValueMarks: map[string][]cty.PathValueMarks{
+								"sensitive_input": {
+									{
+										Path:  cty.Path{},
+										Marks: cty.NewValueMarks(marks.Sensitive),
+									},
+								},
+							},
+							PlannedOutputValues: make(map[string]cty.Value),
+							PlannedCheckResults: new(states.CheckResults),
+							PlanTimestamp:       fakePlanTimestamp,
+						},
+						&stackplan.PlannedChangeResourceInstancePlanned{
+							ResourceInstanceObjectAddr: mustAbsResourceInstanceObject("component.in.testing_write_only_resource.resource"),
+							ChangeSrc: &plans.ResourceInstanceChangeSrc{
+								Addr:         mustAbsResourceInstance("testing_write_only_resource.resource"),
+								PrevRunAddr:  mustAbsResourceInstance("testing_write_only_resource.resource"),
+								ProviderAddr: mustDefaultRootProvider("testing"),
+								ChangeSrc: plans.ChangeSrc{
+									Action: plans.Create,
+									Before: mustPlanDynamicValue(cty.NullVal(cty.Object(map[string]cty.Type{
+										"id":         cty.String,
+										"value":      cty.String,
+										"write_only": cty.String,
+									}))),
+									After: mustPlanDynamicValue(cty.ObjectVal(map[string]cty.Value{
+										"id":         cty.StringVal("optional-test"),
+										"value":      cty.NullVal(cty.String),
+										"write_only": cty.NullVal(cty.String),
+									})),
+								},
+							},
+							ProviderConfigAddr: mustDefaultRootProvider("testing"),
+							Schema:             stacks_testing_provider.WriteOnlyResourceSchema,
+						},
+						&stackplan.PlannedChangeHeader{
+							TerraformVersion: version.SemVer,
+						},
+						&stackplan.PlannedChangePlannedTimestamp{
+							PlannedTimestamp: fakePlanTimestamp,
+						},
+					},
+					wantAppliedChanges: []stackstate.AppliedChange{
+						&stackstate.AppliedChangeComponentInstance{
+							ComponentAddr:         mustAbsComponent("component.in"),
+							ComponentInstanceAddr: mustAbsComponentInstance("component.in"),
+							OutputValues:          make(map[addrs.OutputValue]cty.Value),
+							InputVariables: map[addrs.InputVariable]cty.Value{
+								mustInputVariable("ephemeral_input"): cty.NullVal(cty.String),
+								mustInputVariable("sensitive_input"): cty.StringVal("default-sensitive").Mark(marks.Sensitive),
+							},
+						},
+						&stackstate.AppliedChangeResourceInstanceObject{
+							ResourceInstanceObjectAddr: mustAbsResourceInstanceObject("component.in.testing_write_only_resource.resource"),
+							NewStateSrc: &states.ResourceInstanceObjectSrc{
+								AttrsJSON: mustMarshalJSONAttrs(map[string]interface{}{
+									"id":         "optional-test",
+									"value":      nil,
+									"write_only": nil,
+								}),
+								Status: states.ObjectReady,
+							},
+							ProviderConfigAddr: mustDefaultRootProvider("testing"),
+							Schema:             stacks_testing_provider.WriteOnlyResourceSchema,
+						},
+					},
+				},
+			},
+		},
+		"ephemeral-output-through-locals": {
+			path: "ephemeral-output-through-locals",
+			cycles: []TestCycle{
+				{
+					wantPlannedChanges: []stackplan.PlannedChange{
+						&stackplan.PlannedChangeApplyable{
+							Applyable: true,
+						},
+						&stackplan.PlannedChangeComponentInstance{
+							Addr:                    mustAbsComponentInstance("component.in"),
+							PlanApplyable:           true,
+							PlanComplete:            true,
+							Action:                  plans.Create,
+							ApplyTimeInputVariables: collections.NewSetCmp("input"),
+							PlannedInputValues:      make(map[string]plans.DynamicValue),
+							PlannedOutputValues:     make(map[string]cty.Value),
+							PlannedCheckResults:     new(states.CheckResults),
+							PlanTimestamp:           fakePlanTimestamp,
+						},
+						&stackplan.PlannedChangeResourceInstancePlanned{
+							ResourceInstanceObjectAddr: mustAbsResourceInstanceObject("component.in.testing_write_only_resource.resource"),
+							ChangeSrc: &plans.ResourceInstanceChangeSrc{
+								Addr:         mustAbsResourceInstance("testing_write_only_resource.resource"),
+								PrevRunAddr:  mustAbsResourceInstance("testing_write_only_resource.resource"),
+								ProviderAddr: mustDefaultRootProvider("testing"),
+								ChangeSrc: plans.ChangeSrc{
+									Action: plans.Create,
+									Before: mustPlanDynamicValue(cty.NullVal(cty.Object(map[string]cty.Type{
+										"id":         cty.String,
+										"value":      cty.String,
+										"write_only": cty.String,
+									}))),
+									After: mustPlanDynamicValue(cty.ObjectVal(map[string]cty.Value{
+										"id":         cty.StringVal("8453e0fa5aa2"),
+										"value":      cty.NullVal(cty.String),
+										"write_only": cty.NullVal(cty.String),
+									})),
+								},
+							},
+							ProviderConfigAddr: mustDefaultRootProvider("testing"),
+							Schema:             stacks_testing_provider.WriteOnlyResourceSchema,
+						},
+						&stackplan.PlannedChangeHeader{
+							TerraformVersion: version.SemVer,
+						},
+						&stackplan.PlannedChangePlannedTimestamp{
+							PlannedTimestamp: fakePlanTimestamp,
+						},
+					},
+					wantAppliedChanges: []stackstate.AppliedChange{
+						&stackstate.AppliedChangeComponentInstance{
+							ComponentAddr:         mustAbsComponent("component.in"),
+							ComponentInstanceAddr: mustAbsComponentInstance("component.in"),
+							OutputValues:          make(map[addrs.OutputValue]cty.Value),
+							InputVariables: map[addrs.InputVariable]cty.Value{
+								mustInputVariable("input"): cty.NullVal(cty.String),
+							},
+						},
+						&stackstate.AppliedChangeResourceInstanceObject{
+							ResourceInstanceObjectAddr: mustAbsResourceInstanceObject("component.in.testing_write_only_resource.resource"),
+							NewStateSrc: &states.ResourceInstanceObjectSrc{
+								AttrsJSON: mustMarshalJSONAttrs(map[string]interface{}{
+									"id":         "8453e0fa5aa2",
+									"value":      nil,
+									"write_only": nil,
+								}),
+								Status: states.ObjectReady,
+							},
+							ProviderConfigAddr: mustDefaultRootProvider("testing"),
+							Schema:             stacks_testing_provider.WriteOnlyResourceSchema,
+						},
+					},
+				},
+			},
+		},
+		"ephemeral-through-embedded-stack": {
+			path:    "ephemeral-through-embedded-stack",
+			authVal: "embedded-stack-secret", // populated by stack.child -> ephemeral.testing_resource
+			cycles: []TestCycle{
+				{
+					wantPlannedChanges: []stackplan.PlannedChange{
+						&stackplan.PlannedChangeApplyable{
+							Applyable: true,
+						},
+						&stackplan.PlannedChangeComponentInstance{
+							Addr:                    mustAbsComponentInstance("component.in"),
+							PlanApplyable:           true,
+							PlanComplete:            true,
+							Action:                  plans.Create,
+							ApplyTimeInputVariables: collections.NewSetCmp("input"),
+							PlannedInputValues:      make(map[string]plans.DynamicValue),
+							PlannedOutputValues:     make(map[string]cty.Value),
+							PlannedCheckResults:     new(states.CheckResults),
+							PlanTimestamp:           fakePlanTimestamp,
+						},
+						&stackplan.PlannedChangeResourceInstancePlanned{
+							ResourceInstanceObjectAddr: mustAbsResourceInstanceObject("component.in.testing_write_only_resource.resource"),
+							ChangeSrc: &plans.ResourceInstanceChangeSrc{
+								Addr:         mustAbsResourceInstance("testing_write_only_resource.resource"),
+								PrevRunAddr:  mustAbsResourceInstance("testing_write_only_resource.resource"),
+								ProviderAddr: mustDefaultRootProvider("testing"),
+								ChangeSrc: plans.ChangeSrc{
+									Action: plans.Create,
+									Before: mustPlanDynamicValue(cty.NullVal(cty.Object(map[string]cty.Type{
+										"id":         cty.String,
+										"value":      cty.String,
+										"write_only": cty.String,
+									}))),
+									After: mustPlanDynamicValue(cty.ObjectVal(map[string]cty.Value{
+										"id":         cty.StringVal("8453e0fa5aa2"),
+										"value":      cty.NullVal(cty.String),
+										"write_only": cty.NullVal(cty.String),
+									})),
+								},
+							},
+							ProviderConfigAddr: mustDefaultRootProvider("testing"),
+							Schema:             stacks_testing_provider.WriteOnlyResourceSchema,
+						},
+						&stackplan.PlannedChangeHeader{
+							TerraformVersion: version.SemVer,
+						},
+						&stackplan.PlannedChangePlannedTimestamp{
+							PlannedTimestamp: fakePlanTimestamp,
+						},
+					},
+					wantAppliedChanges: []stackstate.AppliedChange{
+						&stackstate.AppliedChangeComponentInstance{
+							ComponentAddr:         mustAbsComponent("component.in"),
+							ComponentInstanceAddr: mustAbsComponentInstance("component.in"),
+							Dependents:            collections.NewSet[stackaddrs.AbsComponent](),
+							OutputValues:          make(map[addrs.OutputValue]cty.Value),
+							InputVariables: map[addrs.InputVariable]cty.Value{
+								mustInputVariable("input"): cty.NullVal(cty.String),
+							},
+						},
+						&stackstate.AppliedChangeResourceInstanceObject{
+							ResourceInstanceObjectAddr: mustAbsResourceInstanceObject("component.in.testing_write_only_resource.resource"),
+							NewStateSrc: &states.ResourceInstanceObjectSrc{
+								AttrsJSON: mustMarshalJSONAttrs(map[string]interface{}{
+									"id":         "8453e0fa5aa2",
+									"value":      nil,
+									"write_only": nil,
+								}),
+								Status: states.ObjectReady,
+							},
+							ProviderConfigAddr: mustDefaultRootProvider("testing"),
+							Schema:             stacks_testing_provider.WriteOnlyResourceSchema,
+						},
+					},
+				},
+			},
+		},
+		"ephemeral-output-to-non-ephemeral-input": {
+			path: "ephemeral-output-to-non-ephemeral-input",
+			cycles: []TestCycle{
+				{
+					wantPlannedDiags: initDiags(func(diags tfdiags.Diagnostics) tfdiags.Diagnostics {
+						return diags.Append(&hcl.Diagnostic{
+							Severity: hcl.DiagError,
+							Summary:  "Ephemeral value not allowed",
+							Detail:   `The input variable "input" does not accept ephemeral values.`,
+							Subject: &hcl.Range{
+								Filename: mainBundleSourceAddrStr("ephemeral-output-to-non-ephemeral-input/ephemeral-output-to-non-ephemeral-input.tfcomponent.hcl"),
+								Start:    hcl.Pos{Line: 25, Column: 12, Byte: 336},
+								End:      hcl.Pos{Line: 27, Column: 4, Byte: 380},
+							},
+						})
+					}),
+				},
+			},
+		},
+		"ephemeral-value-to-for-each": {
+			path: "ephemeral-value-to-for-each",
+			cycles: []TestCycle{
+				{
+					wantPlannedDiags: initDiags(func(diags tfdiags.Diagnostics) tfdiags.Diagnostics {
+						return diags.Append(&hcl.Diagnostic{
+							Severity: hcl.DiagError,
+							Summary:  "Invalid for_each value",
+							Detail:   `The given "for_each" value is derived from an ephemeral value, which means that Terraform cannot persist it between plan/apply rounds. Use only non-ephemeral values to specify a resource's instance keys.`,
+							Subject: &hcl.Range{
+								Filename: mainBundleSourceAddrStr("ephemeral-value-to-for-each/ephemeral-value-to-for-each.tfcomponent.hcl"),
+								Start:    hcl.Pos{Line: 19, Column: 14, Byte: 262},
+								End:      hcl.Pos{Line: 19, Column: 49, Byte: 297},
+							},
+						})
+					}),
+				},
+			},
+		},
+		"removed block with ephemeral input": {
+			path: "removed-block-ephemeral-input",
+			cycles: []TestCycle{
+				{
+					planInputs:  map[string]cty.Value{"secret": cty.StringVal("secret")},
+					applyInputs: map[string]cty.Value{"secret": cty.StringVal("secret")},
+					wantAppliedChanges: []stackstate.AppliedChange{
+						&stackstate.AppliedChangeComponentInstance{
+							ComponentAddr:         mustAbsComponent("component.in"),
+							ComponentInstanceAddr: mustAbsComponentInstance("component.in"),
+							OutputValues:          make(map[addrs.OutputValue]cty.Value),
+							InputVariables: map[addrs.InputVariable]cty.Value{
+								mustInputVariable("secret"): cty.NullVal(cty.String), // ephemeral
+							},
+						},
+						&stackstate.AppliedChangeResourceInstanceObject{
+							ResourceInstanceObjectAddr: mustAbsResourceInstanceObject("component.in.testing_write_only_resource.resource"),
+							NewStateSrc: &states.ResourceInstanceObjectSrc{
+								AttrsJSON: mustMarshalJSONAttrs(map[string]any{
+									"id":         "removed-block",
+									"value":      nil,
+									"write_only": nil,
+								}),
+								Status:       states.ObjectReady,
+								Dependencies: make([]addrs.ConfigResource, 0),
+							},
+							ProviderConfigAddr: mustDefaultRootProvider("testing"),
+							Schema:             stacks_testing_provider.WriteOnlyResourceSchema,
+						},
+						&stackstate.AppliedChangeInputVariable{
+							Addr:  mustStackInputVariable("secret"),
+							Value: cty.NullVal(cty.String), // ephemeral
+						},
+					},
+				},
+				// The removed block has no inputs and the ephemeral value is not stored in
+				// state, so the variable is null while the component is destroyed.
+				{
+					path: "removed-block-ephemeral-input-removed",
+					wantAppliedChanges: []stackstate.AppliedChange{
+						&stackstate.AppliedChangeComponentInstanceRemoved{
+							ComponentAddr:         mustAbsComponent("component.in"),
+							ComponentInstanceAddr: mustAbsComponentInstance("component.in"),
+						},
+						&stackstate.AppliedChangeResourceInstanceObject{
+							ResourceInstanceObjectAddr: mustAbsResourceInstanceObject("component.in.testing_write_only_resource.resource"),
+							ProviderConfigAddr:         mustDefaultRootProvider("testing"),
+						},
+						&stackstate.AppliedChangeInputVariable{
+							Addr:  mustStackInputVariable("secret"),
+							Value: cty.NilVal, // the variable is no longer declared
+						},
+					},
+				},
+			},
+		},
+		"ephemeral-module-invalid-provider": {
+			path: "ephemeral-module-invalid-provider",
+			cycles: []TestCycle{
+				{
+					wantPlannedDiags: initDiags(func(diags tfdiags.Diagnostics) tfdiags.Diagnostics {
+						return diags.Append(
+							&hcl.Diagnostic{
+								Severity: hcl.DiagError,
+								Summary:  "Cannot evaluate ephemeral_module",
+								Detail:   "Cannot retrieve ephemeral data for ephemeral_module.out because its provider configuration assignments are invalid.",
+								Subject: &hcl.Range{
+									Filename: mainBundleSourceAddrStr("ephemeral-module-invalid-provider/ephemeral-module-invalid-provider.tfcomponent.hcl"),
+									Start:    hcl.Pos{Line: 12, Column: 1, Byte: 155},
+									End:      hcl.Pos{Line: 12, Column: 23, Byte: 177},
+								},
+							},
+							&hcl.Diagnostic{
+								Severity: hcl.DiagError,
+								Summary:  "Invalid index",
+								Detail:   "The given key does not identify an element in this collection value.",
+								Subject: &hcl.Range{
+									Filename: mainBundleSourceAddrStr("ephemeral-module-invalid-provider/ephemeral-module-invalid-provider.tfcomponent.hcl"),
+									Start:    hcl.Pos{Line: 16, Column: 36, Byte: 251},
+									End:      hcl.Pos{Line: 16, Column: 47, Byte: 262},
+								},
+							},
+						)
+					}),
 				},
 			},
 		},
@@ -2467,26 +3250,41 @@ After applying this plan, Terraform will no longer manage these objects. You wil
 				store = stacks_testing_provider.NewResourceStore()
 			}
 
-			testContext := TestContext{
-				timestamp: &fakePlanTimestamp,
-				config:    loadMainBundleConfigForTest(t, tc.path),
-				providers: map[addrs.Provider]providers.Factory{
-					addrs.NewDefaultProvider("testing"): func() (providers.Interface, error) {
-						provider := stacks_testing_provider.NewProviderWithData(t, store)
-						provider.Authentication = "authn"
-						return provider, nil
+			newTestContext := func(path string) TestContext {
+				return TestContext{
+					timestamp: &fakePlanTimestamp,
+					config:    loadMainBundleConfigForTest(t, path),
+					providers: map[addrs.Provider]providers.Factory{
+						addrs.NewDefaultProvider("testing"): func() (providers.Interface, error) {
+							provider := stacks_testing_provider.NewProviderWithData(t, store)
+							if tc.authVal == "" {
+								provider.Authentication = "authn"
+							} else {
+								provider.Authentication = tc.authVal
+							}
+							return provider, nil
+						},
 					},
-				},
-				dependencyLocks: *lock,
+					dependencyLocks: *lock,
+				}
 			}
 
 			state := tc.state
 			for ix, cycle := range tc.cycles {
 				t.Run(strconv.FormatInt(int64(ix), 10), func(t *testing.T) {
+					cyclePath := tc.path
+					if cycle.path != "" {
+						cyclePath = cycle.path
+					}
+					testContext := newTestContext(cyclePath)
 					var plan *stackplan.Plan
 					t.Run("plan", func(t *testing.T) {
 						plan = testContext.Plan(t, ctx, state, cycle)
 					})
+					if !plan.Applyable {
+						// A plan with errors can't be applied, so we can return now if the test was expecting diagnostics
+						return
+					}
 					t.Run("apply", func(t *testing.T) {
 						state = testContext.Apply(t, ctx, plan, cycle)
 					})
@@ -4990,6 +5788,8 @@ func TestApply_WithPolicyResults(t *testing.T) {
 	wantPolicyResults := map[string]map[string]policy.EvaluationResponse{
 		`component.simple_component["comp1"]`:                                  createExpectedComponentInstancePolicyEvaluation("policy-evaluation"),
 		`component.simple_component["comp2"]`:                                  createExpectedComponentInstancePolicyEvaluation("policy-evaluation"),
+		`ephemeral_module.simple_ephemeral_module["comp1"]`:                    createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation"),
+		`ephemeral_module.simple_ephemeral_module["comp2"]`:                    createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation"),
 		`provider["registry.terraform.io/hashicorp/testing"].default["comp1"]`: createExpectedProviderInstancePolicyEvaluation("policy-evaluation"),
 		`provider["registry.terraform.io/hashicorp/testing"].default["comp2"]`: createExpectedProviderInstancePolicyEvaluation("policy-evaluation"),
 	}
@@ -5039,6 +5839,8 @@ func TestApply_WithPolicyResults_EmbeddedStack(t *testing.T) {
 	wantPolicyResults := map[string]map[string]policy.EvaluationResponse{
 		`stack.embedded.component.simple_component["comp1"]`:                                  createExpectedComponentInstancePolicyEvaluation("policy-evaluation-embedded-stack/embedded"),
 		`stack.embedded.component.simple_component["comp2"]`:                                  createExpectedComponentInstancePolicyEvaluation("policy-evaluation-embedded-stack/embedded"),
+		`stack.embedded.ephemeral_module.simple_ephemeral_module["comp1"]`:                    createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation-embedded-stack/embedded"),
+		`stack.embedded.ephemeral_module.simple_ephemeral_module["comp2"]`:                    createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation-embedded-stack/embedded"),
 		`stack.embedded.provider["registry.terraform.io/hashicorp/testing"].default["comp1"]`: createExpectedProviderInstancePolicyEvaluation("policy-evaluation-embedded-stack/embedded"),
 		`stack.embedded.provider["registry.terraform.io/hashicorp/testing"].default["comp2"]`: createExpectedProviderInstancePolicyEvaluation("policy-evaluation-embedded-stack/embedded"),
 	}
@@ -5111,6 +5913,9 @@ func TestApply_WithPolicyResultsOnRefresh(t *testing.T) {
 		`component.simple_component["comp1"]`: createExpectedComponentInstancePolicyEvaluationForModules("policy-evaluation"),
 		`component.simple_component["comp2"]`: createExpectedComponentInstancePolicyEvaluationForModules("policy-evaluation"),
 
+		`ephemeral_module.simple_ephemeral_module["comp1"]`: createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation"),
+		`ephemeral_module.simple_ephemeral_module["comp2"]`: createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation"),
+
 		`provider["registry.terraform.io/hashicorp/testing"].default["comp1"]`: createExpectedProviderInstancePolicyEvaluation("policy-evaluation"),
 		`provider["registry.terraform.io/hashicorp/testing"].default["comp2"]`: createExpectedProviderInstancePolicyEvaluation("policy-evaluation"),
 	}
@@ -5161,6 +5966,8 @@ func TestApply_WithPolicyResultsOnDestroy(t *testing.T) {
 	wantPolicyResults := map[string]map[string]policy.EvaluationResponse{
 		`component.simple_component["comp1"]`:                                  createExpectedComponentInstancePolicyEvaluation("policy-evaluation"),
 		`component.simple_component["comp2"]`:                                  createExpectedComponentInstancePolicyEvaluation("policy-evaluation"),
+		`ephemeral_module.simple_ephemeral_module["comp1"]`:                    createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation"),
+		`ephemeral_module.simple_ephemeral_module["comp2"]`:                    createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation"),
 		`provider["registry.terraform.io/hashicorp/testing"].default["comp1"]`: createExpectedProviderInstancePolicyEvaluation("policy-evaluation"),
 		`provider["registry.terraform.io/hashicorp/testing"].default["comp2"]`: createExpectedProviderInstancePolicyEvaluation("policy-evaluation"),
 	}
@@ -5296,6 +6103,15 @@ func applyAndCollectPolicyResults(t *testing.T, ctx context.Context, req ApplyRe
 	var mu sync.Mutex
 	gotPolicyResults := make(map[string]map[string]policy.EvaluationResponse)
 	applyHooks := &Hooks{
+		ReportEphemeralModuleInstancePolicyResult: func(ctx context.Context, data *hooks.EphemeralModuleInstancePolicyResult) {
+			mu.Lock()
+			defer mu.Unlock()
+			addr := data.EphemeralModuleAddr.String()
+			if gotPolicyResults[addr] == nil {
+				gotPolicyResults[addr] = make(map[string]policy.EvaluationResponse)
+			}
+			gotPolicyResults[addr][data.ModuleAddr] = data.Result
+		},
 		ReportComponentInstancePolicyResult: func(ctx context.Context, a any, data *hooks.ComponentInstancePolicyResult) any {
 			mu.Lock()
 			defer mu.Unlock()
@@ -5356,5 +6172,500 @@ func collectApplyOutput(changesCh <-chan stackstate.AppliedChange, diagsCh <-cha
 			}
 			diags = append(diags, diag)
 		}
+	}
+}
+
+func TestApplyWithEphemeralModuleDeferredUpstream(t *testing.T) {
+	ctx := context.Background()
+	cfg := loadMainBundleConfigForTest(t, "ephemeral-deferred-upstream")
+
+	fakePlanTimestamp, err := time.Parse(time.RFC3339, "1991-08-25T20:57:08Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	changesCh := make(chan stackplan.PlannedChange)
+	diagsCh := make(chan tfdiags.Diagnostic)
+	lock := depsfile.NewLocks()
+	lock.SetProvider(
+		addrs.NewDefaultProvider("testing"),
+		providerreqs.MustParseVersion("0.1.0"),
+		providerreqs.MustParseVersionConstraints("0.1.0"),
+		providerreqs.PreferredHashes([]providerreqs.Hash{}),
+	)
+	providerFactories := map[addrs.Provider]providers.Factory{
+		addrs.NewDefaultProvider("testing"): func() (providers.Interface, error) {
+			return stacks_testing_provider.NewProvider(t), nil
+		},
+	}
+	req := PlanRequest{
+		Config:             cfg,
+		ProviderFactories:  providerFactories,
+		DependencyLocks:    *lock,
+		ForcePlanTimestamp: &fakePlanTimestamp,
+	}
+	resp := PlanResponse{
+		PlannedChanges: changesCh,
+		Diagnostics:    diagsCh,
+	}
+	go Plan(ctx, &req, &resp)
+	planChanges, diags := collectPlanOutput(changesCh, diagsCh)
+	if len(diags) > 0 {
+		t.Fatalf("expected no diagnostics, got %s", diags.ErrWithWarnings())
+	}
+
+	planLoader := stackplan.NewLoader()
+	for _, change := range planChanges {
+		proto, err := change.PlannedChangeProto()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for _, rawMsg := range proto.Raw {
+			err = planLoader.AddRaw(rawMsg)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	plan, err := planLoader.Plan()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	applyReq := ApplyRequest{
+		Config:            cfg,
+		Plan:              plan,
+		ProviderFactories: providerFactories,
+		DependencyLocks:   *lock,
+	}
+
+	applyChangesCh := make(chan stackstate.AppliedChange)
+	diagsCh = make(chan tfdiags.Diagnostic)
+	applyResp := ApplyResponse{
+		AppliedChanges: applyChangesCh,
+		Diagnostics:    diagsCh,
+	}
+
+	go Apply(ctx, &applyReq, &applyResp)
+	applyChanges, applyDiags := collectApplyOutput(applyChangesCh, diagsCh)
+	if len(applyDiags) > 0 {
+		t.Fatalf("expected no diagnostics, got %s", applyDiags.ErrWithWarnings())
+	}
+
+	// Every consumer should be deferred, so there is nothing to apply for them.
+	for _, change := range applyChanges {
+		if obj, ok := change.(*stackstate.AppliedChangeResourceInstanceObject); ok {
+			t.Errorf("unexpected applied resource %s", obj.ResourceInstanceObjectAddr)
+		}
+	}
+}
+
+// The ephemeral module here references a known output from a component, however
+// the component itself is deferred, which we detect and assert that the ephemeral module
+// does not execute.
+func TestApplyWithEphemeralModuleKnownOutputFromDeferred(t *testing.T) {
+	ctx := context.Background()
+	cfg := loadMainBundleConfigForTest(t, "ephemeral-deferred-upstream-known-output")
+
+	fakePlanTimestamp, err := time.Parse(time.RFC3339, "1991-08-25T20:57:08Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var opened atomic.Int32
+	changesCh := make(chan stackplan.PlannedChange)
+	diagsCh := make(chan tfdiags.Diagnostic)
+	lock := depsfile.NewLocks()
+	lock.SetProvider(
+		addrs.NewDefaultProvider("testing"),
+		providerreqs.MustParseVersion("0.1.0"),
+		providerreqs.MustParseVersionConstraints("0.1.0"),
+		providerreqs.PreferredHashes([]providerreqs.Hash{}),
+	)
+	providerFactories := map[addrs.Provider]providers.Factory{
+		addrs.NewDefaultProvider("testing"): func() (providers.Interface, error) {
+			provider := stacks_testing_provider.NewProvider(t)
+			openFn := provider.OpenEphemeralResourceFn
+			provider.OpenEphemeralResourceFn = func(req providers.OpenEphemeralResourceRequest) providers.OpenEphemeralResourceResponse {
+				opened.Add(1)
+				return openFn(req)
+			}
+			return provider, nil
+		},
+	}
+	req := PlanRequest{
+		Config:             cfg,
+		ProviderFactories:  providerFactories,
+		DependencyLocks:    *lock,
+		ForcePlanTimestamp: &fakePlanTimestamp,
+	}
+	resp := PlanResponse{
+		PlannedChanges: changesCh,
+		Diagnostics:    diagsCh,
+	}
+	go Plan(ctx, &req, &resp)
+	planChanges, diags := collectPlanOutput(changesCh, diagsCh)
+	if len(diags) > 0 {
+		t.Fatalf("expected no diagnostics, got %s", diags.ErrWithWarnings())
+	}
+
+	planLoader := stackplan.NewLoader()
+	for _, change := range planChanges {
+		proto, err := change.PlannedChangeProto()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for _, rawMsg := range proto.Raw {
+			err = planLoader.AddRaw(rawMsg)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	plan, err := planLoader.Plan()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The ephemeral module must not be opened while the component it uses
+	// a value from has an incomplete plan.
+	if got, want := opened.Swap(0), int32(0); got != want {
+		t.Errorf("wrong number of ephemeral resources opened during plan: got %d, want %d", got, want)
+	}
+
+	applyReq := ApplyRequest{
+		Config:            cfg,
+		Plan:              plan,
+		ProviderFactories: providerFactories,
+		DependencyLocks:   *lock,
+	}
+
+	applyChangesCh := make(chan stackstate.AppliedChange)
+	diagsCh = make(chan tfdiags.Diagnostic)
+	applyResp := ApplyResponse{
+		AppliedChanges: applyChangesCh,
+		Diagnostics:    diagsCh,
+	}
+
+	go Apply(ctx, &applyReq, &applyResp)
+	_, applyDiags := collectApplyOutput(applyChangesCh, diagsCh)
+	if len(applyDiags) > 0 {
+		t.Fatalf("expected no diagnostics, got %s", applyDiags.ErrWithWarnings())
+	}
+
+	if got, want := opened.Load(), int32(0); got != want {
+		t.Errorf("wrong number of ephemeral resources opened during apply: got %d, want %d", got, want)
+	}
+}
+
+func TestApplyWithEphemeralModuleDeferredUpstreamToProvider(t *testing.T) {
+	ctx := context.Background()
+	cfg := loadMainBundleConfigForTest(t, "ephemeral-deferred-upstream-to-provider")
+
+	fakePlanTimestamp, err := time.Parse(time.RFC3339, "1991-08-25T20:57:08Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	changesCh := make(chan stackplan.PlannedChange)
+	diagsCh := make(chan tfdiags.Diagnostic)
+	lock := depsfile.NewLocks()
+	lock.SetProvider(
+		addrs.NewDefaultProvider("testing"),
+		providerreqs.MustParseVersion("0.1.0"),
+		providerreqs.MustParseVersionConstraints("0.1.0"),
+		providerreqs.PreferredHashes([]providerreqs.Hash{}),
+	)
+	providerFactories := map[addrs.Provider]providers.Factory{
+		addrs.NewDefaultProvider("testing"): func() (providers.Interface, error) {
+			return stacks_testing_provider.NewProvider(t), nil
+		},
+	}
+	req := PlanRequest{
+		Config:             cfg,
+		ProviderFactories:  providerFactories,
+		DependencyLocks:    *lock,
+		ForcePlanTimestamp: &fakePlanTimestamp,
+	}
+	resp := PlanResponse{
+		PlannedChanges: changesCh,
+		Diagnostics:    diagsCh,
+	}
+	go Plan(ctx, &req, &resp)
+	planChanges, diags := collectPlanOutput(changesCh, diagsCh)
+	if len(diags) > 0 {
+		t.Fatalf("expected no diagnostics, got %s", diags.ErrWithWarnings())
+	}
+
+	planLoader := stackplan.NewLoader()
+	for _, change := range planChanges {
+		proto, err := change.PlannedChangeProto()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for _, rawMsg := range proto.Raw {
+			err = planLoader.AddRaw(rawMsg)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	plan, err := planLoader.Plan()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	applyReq := ApplyRequest{
+		Config:            cfg,
+		Plan:              plan,
+		ProviderFactories: providerFactories,
+		DependencyLocks:   *lock,
+	}
+
+	applyChangesCh := make(chan stackstate.AppliedChange)
+	diagsCh = make(chan tfdiags.Diagnostic)
+	applyResp := ApplyResponse{
+		AppliedChanges: applyChangesCh,
+		Diagnostics:    diagsCh,
+	}
+
+	go Apply(ctx, &applyReq, &applyResp)
+	applyChanges, applyDiags := collectApplyOutput(applyChangesCh, diagsCh)
+	if len(applyDiags) > 0 {
+		t.Fatalf("expected no diagnostics, got %s", applyDiags.ErrWithWarnings())
+	}
+
+	// The component using the provider is deferred through the ephemeral
+	// module the provider is configured from, so there is nothing to apply.
+	for _, change := range applyChanges {
+		if obj, ok := change.(*stackstate.AppliedChangeResourceInstanceObject); ok {
+			t.Errorf("unexpected applied resource %s", obj.ResourceInstanceObjectAddr)
+		}
+	}
+}
+
+// TestApplyDestroyWithEphemeralModule destroys stacks where the component "a" feeds the
+// ephemeral module "e". As the order of components is reversed when destroying, "e" must
+// still be able to read from "a" and anything depending on "e" must be destroyed before "a".
+func TestApplyDestroyWithEphemeralModule(t *testing.T) {
+	tcs := map[string]struct {
+		path          string
+		destroyInputs map[string]cty.Value
+
+		// aIDs are the ids of the resources in component "a", which default to "a". The
+		// ephemeral module must only be executed while all of them exist.
+		aIDs []string
+
+		// wantDestroyed are the resources expected to be destroyed, in groups that are destroyed
+		// in order. The order within a group isn't significant to allow for for_each instances to be
+		// asserted against, which don't destroy in a specified order.
+		wantDestroyed [][]string
+
+		// wantRemaining are the components expected to still be in state after the destroy.
+		wantRemaining []string
+
+		// wantLeases is how many ephemeral resources are opened by the destroy.
+		wantLeases int
+	}{
+		// a -> e -> provider "auth" -> b
+		"consumed-by-provider": {
+			path:          "ephemeral-module-destroy-order",
+			wantDestroyed: [][]string{{"b"}, {"a"}},
+			wantLeases:    2,
+		},
+		// The same chain as "consumed-by-provider", with one chain per instance (x and y) of a, e and b.
+		"for-each": {
+			path:          "ephemeral-module-destroy-for-each",
+			aIDs:          []string{"a-x", "a-y"},
+			wantDestroyed: [][]string{{"b-x", "b-y"}, {"a-x", "a-y"}},
+			wantLeases:    4,
+		},
+		// Same as "consumed-by-provider", but the plan to destroy "a" is incomplete (deferred) as its
+		// for_each is unknown. This must not stop "b" from being destroyed, as "b" never
+		// needed "a" to be destroyed first and "e" will retrieve it's input data from state.
+		"incomplete-destroy-plan": {
+			path: "ephemeral-module-destroy-deferred-required",
+			destroyInputs: map[string]cty.Value{
+				"a_names": cty.UnknownVal(cty.Set(cty.String)),
+			},
+			wantDestroyed: [][]string{{"b"}},
+			wantRemaining: []string{`component.a["x"]`},
+			wantLeases:    2,
+		},
+		// a -> e -> stack input -> provider "auth" -> b (in the embedded stack)
+		"consumed-in-embedded-stack": {
+			path:          "ephemeral-module-destroy-embedded-consumer",
+			wantDestroyed: [][]string{{"b"}, {"a"}},
+			wantLeases:    2,
+		},
+		// a -> stack input -> e (in the embedded stack) -> stack output -> provider "auth" -> b
+		"ephemeral-module-in-embedded-stack": {
+			path:          "ephemeral-module-destroy-embedded-ephemeral",
+			wantDestroyed: [][]string{{"b"}, {"a"}},
+			wantLeases:    2,
+		},
+	}
+
+	for name, tc := range tcs {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+
+			fakePlanTimestamp, err := time.Parse(time.RFC3339, "2021-01-01T00:00:00Z")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			lock := depsfile.NewLocks()
+			lock.SetProvider(
+				addrs.NewDefaultProvider("testing"),
+				providerreqs.MustParseVersion("0.1.0"),
+				providerreqs.MustParseVersionConstraints("0.1.0"),
+				providerreqs.PreferredHashes([]providerreqs.Hash{}),
+			)
+
+			aIDs := tc.aIDs
+			if aIDs == nil {
+				aIDs = []string{"a"}
+			}
+
+			var mu sync.Mutex
+			var destroyed []string
+			var opened []bool // whether "a" still existed each time the ephemeral resource was opened
+
+			store := stacks_testing_provider.NewResourceStore()
+			leases := &ephemeralLeases{open: make(map[string]bool, 0)}
+			testContext := TestContext{
+				timestamp: &fakePlanTimestamp,
+				config:    loadMainBundleConfigForTest(t, tc.path),
+				providers: map[addrs.Provider]providers.Factory{
+					addrs.NewDefaultProvider("testing"): func() (providers.Interface, error) {
+						provider := stacks_testing_provider.NewProviderWithData(t, store)
+						leases.track(provider)
+
+						// Store the order of the destroy operations
+						applyFn := provider.ApplyResourceChangeFn
+						provider.ApplyResourceChangeFn = func(req providers.ApplyResourceChangeRequest) providers.ApplyResourceChangeResponse {
+							if req.PlannedState.IsNull() {
+								mu.Lock()
+								destroyed = append(destroyed, req.PriorState.GetAttr("id").AsString())
+								mu.Unlock()
+							}
+							return applyFn(req)
+						}
+
+						// Check if all of the expected component "a" resources exist when we're opening
+						openFn := provider.OpenEphemeralResourceFn
+						provider.OpenEphemeralResourceFn = func(req providers.OpenEphemeralResourceRequest) providers.OpenEphemeralResourceResponse {
+							aExists := true
+							for _, id := range aIDs {
+								if _, ok := store.Get(id); !ok {
+									aExists = false
+								}
+							}
+							mu.Lock()
+							opened = append(opened, aExists)
+							mu.Unlock()
+							return openFn(req)
+						}
+						return provider, nil
+					},
+				},
+				dependencyLocks: *lock,
+			}
+
+			// Initial plan/apply to create resources for the destroy test
+			createPlan := testContext.Plan(t, ctx, nil, TestCycle{})
+			state := testContext.Apply(t, ctx, createPlan, TestCycle{})
+
+			destroyed, opened = nil, nil
+			leases.reset()
+
+			destroyCycle := TestCycle{planMode: plans.DestroyMode, planInputs: tc.destroyInputs}
+			destroyPlan := testContext.Plan(t, ctx, state, destroyCycle)
+			state = testContext.Apply(t, ctx, destroyPlan, destroyCycle)
+			assertEphemeralLeases(t, leases, "destroy", tc.wantLeases)
+
+			// Assert on remaining component instances in state
+			var remaining []string
+			for addr := range state.AllComponentInstances() {
+				remaining = append(remaining, addr.String())
+			}
+			sort.Strings(remaining)
+			if diff := cmp.Diff(tc.wantRemaining, remaining); diff != "" {
+				t.Errorf("wrong components remaining in state\n%s", diff)
+			}
+
+			// Retrieve the instances destroyed in order, expanded instances are not ordered, thus the grouping complexity
+			var gotDestroyed [][]string
+			remainingDestroyed := destroyed
+			for _, group := range tc.wantDestroyed {
+				n := min(len(group), len(remainingDestroyed))
+				got := remainingDestroyed[:n]
+				sort.Strings(got)
+				gotDestroyed = append(gotDestroyed, got)
+				remainingDestroyed = remainingDestroyed[n:]
+			}
+
+			// Append any instances that were destroyed we might not be expecting
+			if len(remainingDestroyed) != 0 {
+				gotDestroyed = append(gotDestroyed, remainingDestroyed)
+			}
+
+			// Assert that the order/exact instances we expected are destroyed
+			if diff := cmp.Diff(tc.wantDestroyed, gotDestroyed); diff != "" {
+				t.Errorf("wrong destroy order\n%s", diff)
+			}
+
+			// Assert the ephemeral resource was only opened before component "a" was destroyed
+			if len(opened) == 0 {
+				t.Errorf("the ephemeral module was never executed")
+			}
+			for i, aExisted := range opened {
+				if !aExisted {
+					t.Errorf("execution %d of the ephemeral module happened after component.a was destroyed", i+1)
+				}
+			}
+		})
+	}
+}
+
+// TestApplyEphemeralModuleLifecycle verifies that ephemeral modules satisfy the ephemeral resource lifecycle of:
+// - Opening ephemeral resource
+// - Using the ephemeral value
+// - Closing the ephemeral resource (any future use of the ephemeral value is invalid)
+func TestApplyEphemeralModuleLifecycle(t *testing.T) {
+	tcs := map[string]struct {
+		bundle         string
+		expectedLeases int
+	}{
+		"output to provider": {
+			bundle:         "ephemeral-module-output-to-provider",
+			expectedLeases: 1,
+		},
+		"expanded": {
+			bundle:         "ephemeral-expanded-module-to-provider",
+			expectedLeases: 2,
+		},
+		"multiple": {
+			bundle:         "ephemeral-module-multiple",
+			expectedLeases: 2,
+		},
+	}
+
+	for name, tc := range tcs {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			leases := &ephemeralLeases{open: make(map[string]bool, 0)}
+			testContext := newEphemeralLeaseContext(t, tc.bundle, leases)
+
+			plan := testContext.Plan(t, ctx, nil, TestCycle{})
+			assertEphemeralLeases(t, leases, "plan", tc.expectedLeases)
+
+			testContext.Apply(t, ctx, plan, TestCycle{})
+			assertEphemeralLeases(t, leases, "apply", tc.expectedLeases)
+		})
 	}
 }

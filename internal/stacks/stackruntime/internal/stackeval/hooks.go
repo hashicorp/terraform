@@ -152,8 +152,11 @@ type Hooks struct {
 	// See the docs for [hooks.ContextAttachFunc] for more information.
 	ContextAttach hooks.ContextAttachFunc
 
-	// ReportComponentInstancePolicyResult is called to report the policy result for a resource instance.
+	// ReportComponentInstancePolicyResult is called to report the policy result for a component instance.
 	ReportComponentInstancePolicyResult hooks.MoreFunc[*hooks.ComponentInstancePolicyResult]
+
+	// ReportEphemeralModuleInstancePolicyResult is called to report the policy result for an ephemeral module instance.
+	ReportEphemeralModuleInstancePolicyResult hooks.SingleFunc[*hooks.EphemeralModuleInstancePolicyResult]
 
 	// ReportProviderInstancePolicyResult is called after a provider instance is configured during plan or apply. If no policy results are provided
 	// it will not emit an event.

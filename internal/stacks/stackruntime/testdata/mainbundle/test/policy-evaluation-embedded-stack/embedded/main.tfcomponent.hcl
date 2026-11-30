@@ -29,3 +29,12 @@ component "simple_component" {
     testing = provider.testing.default[each.key]
   }
 }
+
+ephemeral_module "simple_ephemeral_module" {
+  source   = "./ephemeral"
+  for_each = var.component_names
+
+  providers = {
+    testing = provider.testing.default[each.key]
+  }
+}

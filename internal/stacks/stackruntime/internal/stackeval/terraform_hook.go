@@ -306,3 +306,24 @@ func (h *componentInstanceTerraformHook) actionInvocationFromHookActionIdentity(
 	}
 	return ai
 }
+
+type ephemeralModuleInstanceTerraformHook struct {
+	terraform.NilHook
+
+	ctx   context.Context
+	hooks *Hooks
+	addr  stackaddrs.AbsEphemeralModuleInstance
+}
+
+var _ terraform.Hook = (*ephemeralModuleInstanceTerraformHook)(nil)
+
+func (h *ephemeralModuleInstanceTerraformHook) PolicyResult(addr string, resp policy.EvaluationResponse) (terraform.HookAction, error) {
+	if !resp.Empty() {
+		hookSingle(h.ctx, h.hooks.ReportEphemeralModuleInstancePolicyResult, &hooks.EphemeralModuleInstancePolicyResult{
+			EphemeralModuleAddr: h.addr,
+			ModuleAddr:             addr,
+			Result:                 resp,
+		})
+	}
+	return terraform.HookActionContinue, nil
+}

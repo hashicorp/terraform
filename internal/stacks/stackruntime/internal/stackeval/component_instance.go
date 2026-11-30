@@ -88,7 +88,7 @@ func (c *ComponentInstance) CheckInputVariableValues(ctx context.Context, phase 
 
 		// We actually checked the errors statically already, so we only care about
 		// the value here.
-		val, diags := EvalComponentInputVariables(ctx, varDecls, wantTy, defs, decl, phase, c)
+		val, diags := EvalComponentInputVariables(ctx, varDecls, wantTy, defs, decl.Inputs, decl.DeclRange, phase, c)
 		if diags.HasErrors() {
 			return cty.NilVal, diags
 		}
@@ -173,7 +173,15 @@ func (c *ComponentInstance) PlanOpts(ctx context.Context, mode plans.Mode, skipR
 		ExternalProviders:          providerClients,
 		ExternalDependencyDeferred: c.deferred,
 		DeferralAllowed:            true,
-		AllowRootEphemeralOutputs:  false, // TODO(issues/37822): Enable this.
+
+		// Components can't produce ephemeral outputs as their ordering during destroy would create a cycle with any
+		// components referencing the ephemeral output (or indirectly referencing it, for example, via a provider). Ephemeral
+		// values can't be stored in plan/state (thus it must be computed on every run) and the order of components is reversed
+		// during destroy.
+		//
+		// The only way to produce ephemeral data in stacks is with the ephemeral_module block as the results are never stored in
+		// plan/state and they cannot contain managed resources (as they can't be destroyed).
+		AllowRootEphemeralOutputs:  false,
 		AllowRootDeprecatedOutputs: false, // Stacks does not yet support deprecated values.
 		PolicyClient:               c.main.PolicyClient(),
 
@@ -463,7 +471,7 @@ func (c *ComponentInstance) ApplyModuleTreePlan(ctx context.Context, plan *plans
 		return noOpResult, diags
 	}
 
-	result, moreDiags := ApplyComponentPlan(ctx, c.main, &modifiedPlan, c.call.config.config.ProviderConfigs, c)
+	result, moreDiags := ApplyComponentPlan(ctx, c.main, &modifiedPlan, inputValues, c.call.config.config.ProviderConfigs, c)
 	return result, diags.Append(moreDiags)
 }
 

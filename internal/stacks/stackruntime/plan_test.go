@@ -258,9 +258,14 @@ func TestPlan(t *testing.T) {
 							"write_only_input": mustPlanDynamicValueDynamicType(cty.StringVal("secret")),
 						},
 						PlannedInputValueMarks: map[string][]cty.PathValueMarks{
-							"datasource_id":    nil,
-							"resource_id":      nil,
-							"write_only_input": nil,
+							"datasource_id": nil,
+							"resource_id":   nil,
+							"write_only_input": {
+								{
+									Path:  cty.Path{},
+									Marks: cty.NewValueMarks(marks.Sensitive),
+								},
+							},
 						},
 						PlannedOutputValues: make(map[string]cty.Value),
 						PlannedCheckResults: &states.CheckResults{},
@@ -1412,6 +1417,32 @@ func TestPlan(t *testing.T) {
 						PlanTimestamp:       fakePlanTimestamp,
 					},
 				},
+			},
+		},
+		"ephemeral-unknown-for-each-invalid-input": {
+			path: "ephemeral-unknown-for-each-invalid-input",
+			cycle: TestCycle{
+				planInputs: map[string]cty.Value{
+					"names": cty.UnknownVal(cty.Set(cty.String)),
+				},
+				// This diagnostic only shows up during due to the unknown expansion
+				wantPlannedDiags: initDiags(func(diags tfdiags.Diagnostics) tfdiags.Diagnostics {
+					return diags.Append(&hcl.Diagnostic{
+						Severity: hcl.DiagError,
+						Summary:  "Invalid function argument",
+						Detail:   "Invalid value for \"v\" parameter: cannot convert \"not-a-number\" to number; given string must be a decimal representation of a number.",
+						Subject: &hcl.Range{
+							Filename: mainBundleSourceAddrStr("ephemeral-unknown-for-each-invalid-input/ephemeral-unknown-for-each-invalid-input.tf"),
+							Start:    hcl.Pos{Line: 6, Column: 21, Byte: 68},
+							End:      hcl.Pos{Line: 6, Column: 31, Byte: 78},
+						},
+						Context: &hcl.Range{
+							Filename: mainBundleSourceAddrStr("ephemeral-unknown-for-each-invalid-input/ephemeral-unknown-for-each-invalid-input.tf"),
+							Start:    hcl.Pos{Line: 6, Column: 12, Byte: 59},
+							End:      hcl.Pos{Line: 6, Column: 32, Byte: 79},
+						},
+					})
+				}),
 			},
 		},
 	}
@@ -6939,6 +6970,8 @@ func TestPlan_WithPolicyResults(t *testing.T) {
 	wantPolicyResults := map[string]map[string]policy.EvaluationResponse{
 		`component.simple_component["comp1"]`:                                  createExpectedComponentInstancePolicyEvaluation("policy-evaluation"),
 		`component.simple_component["comp2"]`:                                  createExpectedComponentInstancePolicyEvaluation("policy-evaluation"),
+		`ephemeral_module.simple_ephemeral_module["comp1"]`:              createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation"),
+		`ephemeral_module.simple_ephemeral_module["comp2"]`:              createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation"),
 		`provider["registry.terraform.io/hashicorp/testing"].default["comp1"]`: createExpectedProviderInstancePolicyEvaluation("policy-evaluation"),
 		`provider["registry.terraform.io/hashicorp/testing"].default["comp2"]`: createExpectedProviderInstancePolicyEvaluation("policy-evaluation"),
 	}
@@ -6975,6 +7008,8 @@ func TestPlan_WithPolicyResults_EmbeddedStack(t *testing.T) {
 	wantPolicyResults := map[string]map[string]policy.EvaluationResponse{
 		`stack.embedded.component.simple_component["comp1"]`:                                  createExpectedComponentInstancePolicyEvaluation("policy-evaluation-embedded-stack/embedded"),
 		`stack.embedded.component.simple_component["comp2"]`:                                  createExpectedComponentInstancePolicyEvaluation("policy-evaluation-embedded-stack/embedded"),
+		`stack.embedded.ephemeral_module.simple_ephemeral_module["comp1"]`:              createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation-embedded-stack/embedded"),
+		`stack.embedded.ephemeral_module.simple_ephemeral_module["comp2"]`:              createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation-embedded-stack/embedded"),
 		`stack.embedded.provider["registry.terraform.io/hashicorp/testing"].default["comp1"]`: createExpectedProviderInstancePolicyEvaluation("policy-evaluation-embedded-stack/embedded"),
 		`stack.embedded.provider["registry.terraform.io/hashicorp/testing"].default["comp2"]`: createExpectedProviderInstancePolicyEvaluation("policy-evaluation-embedded-stack/embedded"),
 	}
@@ -7012,6 +7047,8 @@ func TestPlan_WithPolicyResultsOnRefresh(t *testing.T) {
 	wantPolicyResults := map[string]map[string]policy.EvaluationResponse{
 		`component.simple_component["comp1"]`:                                  createExpectedComponentInstancePolicyEvaluation("policy-evaluation"),
 		`component.simple_component["comp2"]`:                                  createExpectedComponentInstancePolicyEvaluation("policy-evaluation"),
+		`ephemeral_module.simple_ephemeral_module["comp1"]`:              createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation"),
+		`ephemeral_module.simple_ephemeral_module["comp2"]`:              createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation"),
 		`provider["registry.terraform.io/hashicorp/testing"].default["comp1"]`: createExpectedProviderInstancePolicyEvaluation("policy-evaluation"),
 		`provider["registry.terraform.io/hashicorp/testing"].default["comp2"]`: createExpectedProviderInstancePolicyEvaluation("policy-evaluation"),
 	}
@@ -7051,6 +7088,8 @@ func TestPlan_WithPolicyResultsOnDestroy(t *testing.T) {
 		// Only the destroy plan will emit module and resource policy evaluations
 		`component.simple_component["comp1"]`:                                  createExpectedComponentInstancePolicyEvaluation("policy-evaluation"),
 		`component.simple_component["comp2"]`:                                  createExpectedComponentInstancePolicyEvaluation("policy-evaluation"),
+		`ephemeral_module.simple_ephemeral_module["comp1"]`:              createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation"),
+		`ephemeral_module.simple_ephemeral_module["comp2"]`:              createExpectedEphemeralModuleInstancePolicyEvaluation("policy-evaluation"),
 		`provider["registry.terraform.io/hashicorp/testing"].default["comp1"]`: createExpectedProviderInstancePolicyEvaluation("policy-evaluation"),
 		`provider["registry.terraform.io/hashicorp/testing"].default["comp2"]`: createExpectedProviderInstancePolicyEvaluation("policy-evaluation"),
 	}
@@ -7466,6 +7505,31 @@ func createExpectedComponentInstancePolicyEvaluationForModules(bundlePath string
 	}
 }
 
+func createExpectedEphemeralModuleInstancePolicyEvaluation(bundlePath string) map[string]policy.EvaluationResponse {
+	moduleCallRange := hcl.Range{
+		Filename: fmt.Sprintf("git::https://example.com/test.git//%s/ephemeral/main.tf", bundlePath),
+		Start:    hcl.Pos{Line: 10, Column: 1, Byte: 124},
+		End:      hcl.Pos{Line: 10, Column: 15, Byte: 138},
+	}
+
+	return map[string]policy.EvaluationResponse{
+		"module.child": {
+			Overall:  policy.DenyResult,
+			Policies: []*policy.Policy{mockPolicyObj(policy.DenyResult)},
+			Diagnostics: withLocalRange(policy.DiagsFromProto([]*policyproto.Diagnostic{
+				{
+					Severity: policyproto.Severity_ERROR,
+					Summary:  "Child module policy violation",
+					Detail:   "module.child violates policy",
+					Result: &policyproto.DiagnosticResult{
+						Result: policyproto.EvaluateResult_DENY_EVALUATE_RESULT,
+					},
+				},
+			}, nil), moduleCallRange),
+		},
+	}
+}
+
 func createExpectedComponentInstancePolicyEvaluation(bundlePath string) map[string]policy.EvaluationResponse {
 	rootModuleRange := hcl.Range{
 		Filename: fmt.Sprintf("git::https://example.com/test.git//%s/main.tf", bundlePath),
@@ -7574,6 +7638,15 @@ func planAndCollectPolicyResults(t *testing.T, ctx context.Context, req PlanRequ
 	var mu sync.Mutex
 	gotPolicyResults := make(map[string]map[string]policy.EvaluationResponse)
 	planHooks := &Hooks{
+		ReportEphemeralModuleInstancePolicyResult: func(ctx context.Context, data *hooks.EphemeralModuleInstancePolicyResult) {
+			mu.Lock()
+			defer mu.Unlock()
+			addr := data.EphemeralModuleAddr.String()
+			if gotPolicyResults[addr] == nil {
+				gotPolicyResults[addr] = make(map[string]policy.EvaluationResponse)
+			}
+			gotPolicyResults[addr][data.ModuleAddr] = data.Result
+		},
 		ReportComponentInstancePolicyResult: func(ctx context.Context, a any, data *hooks.ComponentInstancePolicyResult) any {
 			mu.Lock()
 			defer mu.Unlock()
