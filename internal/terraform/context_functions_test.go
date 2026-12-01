@@ -386,3 +386,95 @@ func TestContext2Validate_providerFunctionDiagnostics(t *testing.T) {
 		})
 	}
 }
+
+// The for_each expression of a resource is evaluated once when the resource is
+// expanded. Its instances reuse that result for each.key and each.value
+// instead of evaluating the whole expression again.
+func TestContext2PlanApply_forEachEvaluatedOncePerResource(t *testing.T) {
+	m := testModuleInline(t, map[string]string{
+		"main.tf": `
+terraform {
+  required_providers {
+    test = {
+      source = "registry.terraform.io/hashicorp/test"
+    }
+  }
+}
+
+resource "test_object" "a" {
+  for_each    = { for k in ["a", "b", "c"] : k => provider::test::echo(k) }
+  test_string = "${each.key}-${each.value}"
+}
+
+data "test_object" "a" {
+  for_each    = { for k in ["a", "b", "c"] : k => provider::test::echo(k) }
+  test_string = "${each.key}-${each.value}"
+}
+`,
+	})
+
+	p := simpleMockProvider()
+	p.GetProviderSchemaResponse.Functions = map[string]providers.FunctionDecl{
+		"echo": {
+			Parameters: []providers.FunctionParam{
+				{Name: "arg", Type: cty.String},
+			},
+			ReturnType: cty.String,
+		},
+	}
+	calls := 0
+	p.CallFunctionFn = func(req providers.CallFunctionRequest) (resp providers.CallFunctionResponse) {
+		calls++
+		resp.Result = req.Arguments[0]
+		return resp
+	}
+	p.ReadDataSourceFn = func(req providers.ReadDataSourceRequest) (resp providers.ReadDataSourceResponse) {
+		resp.State = req.Config
+		return resp
+	}
+
+	ctx := testContext2(t, &ContextOpts{
+		Providers: map[addrs.Provider]providers.Factory{
+			addrs.NewDefaultProvider("test"): testProviderFuncFixed(p),
+		},
+	})
+
+	plan, diags := ctx.Plan(m, states.NewState(), DefaultPlanOpts)
+	tfdiags.AssertNoErrors(t, diags)
+
+	// One evaluation of each for_each expression, with three elements each.
+	if calls != 6 {
+		t.Errorf("echo called %d times during plan, want 6", calls)
+	}
+
+	for _, key := range []string{"a", "b", "c"} {
+		addr := mustResourceInstanceAddr(fmt.Sprintf("test_object.a[%q]", key))
+		change := plan.Changes.ResourceInstance(addr)
+		if change == nil {
+			t.Fatalf("no planned change for %s", addr)
+		}
+		after, err := change.After.Decode(simpleTestSchema().ImpliedType())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := after.GetAttr("test_string"), cty.StringVal(key+"-"+key); !got.RawEquals(want) {
+			t.Errorf("wrong test_string for %s: got %#v, want %#v", addr, got, want)
+		}
+	}
+
+	calls = 0
+	state, diags := ctx.Apply(plan, m, nil)
+	tfdiags.AssertNoErrors(t, diags)
+
+	// The apply walk expands both resources again.
+	if calls != 6 {
+		t.Errorf("echo called %d times during apply, want 6", calls)
+	}
+
+	for _, addr := range []string{`test_object.a["b"]`, `data.test_object.a["b"]`} {
+		rs := state.ResourceInstance(mustResourceInstanceAddr(addr))
+		if rs == nil || !strings.Contains(string(rs.Current.AttrsJSON), `"test_string":"b-b"`) {
+			t.Errorf("wrong state for %s: %#v", addr, rs)
+		}
+	}
+}

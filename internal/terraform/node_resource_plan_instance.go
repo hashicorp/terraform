@@ -317,14 +317,7 @@ func (n *NodePlannableResourceInstance) managedResourceExecute(ctx EvalContext) 
 	// of this to report this as the before value if the refresh is deferred.
 	priorInstanceRefreshState := instanceRefreshState
 
-	var forEach map[string]cty.Value
-	if n.Config != nil {
-		// these diagnostics would be caught earlier, and adding them here only
-		// causes duplicates
-		forEach, _, _ = evaluateForEachExpression(n.Config.ForEach, ctx, false)
-	}
-
-	repData := EvalDataForInstanceKey(n.ResourceInstanceAddr().Resource.Key, forEach)
+	repData := resourceInstanceRepetitionData(ctx, n.ResourceInstanceAddr(), n.Config)
 
 	if !n.skipPlanChanges {
 		// add this instance to n.forceReplace if replacement is triggered by
@@ -478,8 +471,7 @@ func (n *NodePlannableResourceInstance) managedResourceExecute(ctx EvalContext) 
 		// values, which could result in a post-condition check relying on that
 		// value being inaccurate. Unless we decide to store the value of the
 		// for-each expression in state, this is unavoidable.
-		forEach, _, _ := evaluateForEachExpression(n.Config.ForEach, ctx, false)
-		repeatData := EvalDataForInstanceKey(n.ResourceInstanceAddr().Resource.Key, forEach)
+		repeatData := resourceInstanceRepetitionData(ctx, n.ResourceInstanceAddr(), n.Config)
 
 		checkDiags := evalCheckRules(
 			addrs.ResourcePrecondition,
@@ -807,8 +799,7 @@ func (n *NodePlannableResourceInstance) importState(ctx EvalContext, addr addrs.
 			return nil, deferred, diags
 		}
 
-		forEach, _, _ := evaluateForEachExpression(n.Config.ForEach, ctx, false)
-		keyData := EvalDataForInstanceKey(n.ResourceInstanceAddr().Resource.Key, forEach)
+		keyData := resourceInstanceRepetitionData(ctx, n.ResourceInstanceAddr(), n.Config)
 		configVal, _, configDiags := ctx.EvaluateBlock(n.Config.Config, schema.Body, nil, keyData)
 		if configDiags.HasErrors() {
 			// We have an overridden resource so we're definitely in a test and

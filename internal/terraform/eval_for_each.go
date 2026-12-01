@@ -10,6 +10,7 @@ import (
 	"github.com/zclconf/go-cty/cty"
 
 	"github.com/hashicorp/terraform/internal/addrs"
+	"github.com/hashicorp/terraform/internal/configs"
 	"github.com/hashicorp/terraform/internal/instances"
 	"github.com/hashicorp/terraform/internal/lang/langrefs"
 	"github.com/hashicorp/terraform/internal/lang/marks"
@@ -424,4 +425,18 @@ func (ev *forEachEvaluator) validateResourceOrActionForEach(forEachVal cty.Value
 func markSafeLengthInt(val cty.Value) int {
 	v, _ := val.Unmark()
 	return v.LengthInt()
+}
+
+// resourceInstanceRepetitionData returns each.key, each.value and count.index
+// for a resource instance, reusing the resource's expansion when available
+// instead of re-evaluating for_each once per instance.
+func resourceInstanceRepetitionData(ctx EvalContext, addr addrs.AbsResourceInstance, config *configs.Resource) instances.RepetitionData {
+	if data, ok := ctx.InstanceExpander().KnownResourceInstanceRepetitionData(addr); ok {
+		return data
+	}
+	var forEach map[string]cty.Value
+	if config != nil {
+		forEach, _, _ = evaluateForEachExpression(config.ForEach, ctx, false)
+	}
+	return EvalDataForInstanceKey(addr.Resource.Key, forEach)
 }

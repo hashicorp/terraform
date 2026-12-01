@@ -881,3 +881,75 @@ func valueEquals(a, b cty.Value) bool {
 	}
 	return a.RawEquals(b)
 }
+
+func TestExpanderKnownResourceInstanceRepetitionData(t *testing.T) {
+	resourceAddr := addrs.Resource{
+		Mode: addrs.ManagedResourceMode,
+		Type: "test",
+		Name: "foo",
+	}
+	instAddr := func(key addrs.InstanceKey) addrs.AbsResourceInstance {
+		return resourceAddr.Instance(key).Absolute(addrs.RootModuleInstance)
+	}
+
+	t.Run("for_each", func(t *testing.T) {
+		ex := NewExpander(nil)
+		ex.SetResourceForEach(addrs.RootModuleInstance, resourceAddr, map[string]cty.Value{
+			"a": cty.StringVal("x"),
+		})
+		got, ok := ex.KnownResourceInstanceRepetitionData(instAddr(addrs.StringKey("a")))
+		if !ok {
+			t.Fatal("expected repetition data to be known")
+		}
+		if !got.EachKey.RawEquals(cty.StringVal("a")) || !got.EachValue.RawEquals(cty.StringVal("x")) {
+			t.Errorf("wrong repetition data: %#v", got)
+		}
+	})
+	t.Run("count", func(t *testing.T) {
+		ex := NewExpander(nil)
+		ex.SetResourceCount(addrs.RootModuleInstance, resourceAddr, 2)
+		got, ok := ex.KnownResourceInstanceRepetitionData(instAddr(addrs.IntKey(1)))
+		if !ok {
+			t.Fatal("expected repetition data to be known")
+		}
+		if !got.CountIndex.RawEquals(cty.NumberIntVal(1)) {
+			t.Errorf("wrong repetition data: %#v", got)
+		}
+	})
+	t.Run("unregistered resource", func(t *testing.T) {
+		ex := NewExpander(nil)
+		if _, ok := ex.KnownResourceInstanceRepetitionData(instAddr(addrs.StringKey("a"))); ok {
+			t.Error("expected no repetition data for an unregistered resource")
+		}
+	})
+	t.Run("unregistered module", func(t *testing.T) {
+		ex := NewExpander(nil)
+		addr := resourceAddr.Instance(addrs.NoKey).Absolute(addrs.RootModuleInstance.Child("child", addrs.NoKey))
+		if _, ok := ex.KnownResourceInstanceRepetitionData(addr); ok {
+			t.Error("expected no repetition data for a resource in an unregistered module")
+		}
+	})
+	t.Run("key not in for_each", func(t *testing.T) {
+		ex := NewExpander(nil)
+		ex.SetResourceForEach(addrs.RootModuleInstance, resourceAddr, map[string]cty.Value{
+			"a": cty.StringVal("x"),
+		})
+		if _, ok := ex.KnownResourceInstanceRepetitionData(instAddr(addrs.StringKey("b"))); ok {
+			t.Error("expected no repetition data for a key outside the for_each map")
+		}
+	})
+	t.Run("key out of count range", func(t *testing.T) {
+		ex := NewExpander(nil)
+		ex.SetResourceCount(addrs.RootModuleInstance, resourceAddr, 2)
+		if _, ok := ex.KnownResourceInstanceRepetitionData(instAddr(addrs.IntKey(2))); ok {
+			t.Error("expected no repetition data for a key outside the count range")
+		}
+	})
+	t.Run("unknown for_each", func(t *testing.T) {
+		ex := NewExpander(nil)
+		ex.SetResourceForEachUnknown(addrs.RootModuleInstance, resourceAddr)
+		if _, ok := ex.KnownResourceInstanceRepetitionData(instAddr(addrs.WildcardKey)); ok {
+			t.Error("expected no repetition data for a deferred expansion")
+		}
+	})
+}

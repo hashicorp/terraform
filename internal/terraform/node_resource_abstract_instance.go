@@ -1897,8 +1897,7 @@ func (n *NodeAbstractResourceInstance) planDataSource(ctx EvalContext, checkRule
 	objTy := schema.Body.ImpliedType()
 	priorVal := cty.NullVal(objTy)
 
-	forEach, _, _ := evaluateForEachExpression(config.ForEach, ctx, false)
-	keyData = EvalDataForInstanceKey(n.ResourceInstanceAddr().Resource.Key, forEach)
+	keyData = resourceInstanceRepetitionData(ctx, n.ResourceInstanceAddr(), &config)
 
 	checkDiags := evalCheckRules(
 		addrs.ResourcePrecondition,
@@ -2229,8 +2228,7 @@ func (n *NodeAbstractResourceInstance) applyDataSource(ctx EvalContext, planned 
 		return nil, keyData, diags
 	}
 
-	forEach, _, _ := evaluateForEachExpression(config.ForEach, ctx, false)
-	keyData = EvalDataForInstanceKey(n.Addr.Resource.Key, forEach)
+	keyData = resourceInstanceRepetitionData(ctx, n.ResourceInstanceAddr(), &config)
 
 	checkDiags := evalCheckRules(
 		addrs.ResourcePrecondition,

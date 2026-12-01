@@ -1102,3 +1102,21 @@ func (e *Expander) ActionInstanceKeys(addr addrs.AbsAction) (keyType addrs.Insta
 	}
 	return exp.instanceKeys()
 }
+
+// KnownResourceInstanceRepetitionData is like GetResourceInstanceRepetitionData
+// but returns false instead of unknown data or panicking when the resource
+// instance is not part of a registered, known expansion.
+func (e *Expander) KnownResourceInstanceRepetitionData(addr addrs.AbsResourceInstance) (RepetitionData, bool) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+
+	mod := e.exps.getModuleInstance(addr.Module)
+	if mod == nil {
+		return RepetitionData{}, false
+	}
+	exp, ok := mod.resources[addr.Resource.Resource]
+	if !ok || !expansionHasKey(exp, addr.Resource.Key) {
+		return RepetitionData{}, false
+	}
+	return exp.repetitionData(addr.Resource.Key), true
+}
