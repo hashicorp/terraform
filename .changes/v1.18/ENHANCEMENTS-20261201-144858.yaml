@@ -1,0 +1,5 @@
+kind: ENHANCEMENTS
+body: 'Faster plan and apply for resources whose for_each expression is expensive to evaluate, such as a for expression filtering a large map. Terraform now evaluates the expression once per resource instead of once per instance.'
+time: 2026-12-01T14:48:58+01:00
+custom:
+    Issue: "39606"
