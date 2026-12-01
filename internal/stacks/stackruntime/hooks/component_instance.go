@@ -95,11 +95,19 @@ func (cic *ComponentInstanceChange) CountNewAction(action plans.Action) {
 }
 
 // ComponentInstancePolicyResult is the argument type for the hook callback which
-// sends policy results back to the client for a resource instance.
+// sends policy results back to the client for a component instance.
 type ComponentInstancePolicyResult struct {
 	ComponentAddr stackaddrs.AbsComponentInstance
 	ResourceAddr  string
 	Result        policy.EvaluationResponse
+}
+
+// EphemeralModuleInstancePolicyResult is the argument type for the hook callback which
+// sends policy results back to the client for an ephemeral module instance.
+type EphemeralModuleInstancePolicyResult struct {
+	EphemeralModuleAddr stackaddrs.AbsEphemeralModuleInstance
+	ModuleAddr          string
+	Result              policy.EvaluationResponse
 }
 
 // ProviderInstancePolicyResults is the argument type for the hook callback which

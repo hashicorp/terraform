@@ -1,0 +1,5 @@
+kind: NEW FEATURES
+body: 'stacks: Added a new `ephemeral_module` block to the component configuration language, which can be used to produce ephemeral data for use in providers and components.'
+time: 2026-11-30T16:21:58.724859-05:00
+custom:
+    Issue: "39603"

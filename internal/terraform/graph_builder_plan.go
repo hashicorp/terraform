@@ -7,6 +7,8 @@ import (
 	"log"
 	"slices"
 
+	"github.com/zclconf/go-cty/cty"
+
 	"github.com/hashicorp/terraform/internal/addrs"
 	"github.com/hashicorp/terraform/internal/configs"
 	"github.com/hashicorp/terraform/internal/dag"
@@ -118,6 +120,12 @@ type PlanGraphBuilder struct {
 	SkipGraphValidation bool
 
 	PolicyClient policy.Client
+
+	// EphemeralHold, when set, adds a node that keeps the walk (and any open
+	// ephemeral resources) running until the returned channel is closed.
+	//
+	// See [PlanOpts.EphemeralHold]
+	EphemeralHold func(outputs map[string]cty.Value) <-chan struct{}
 
 	// If true, the graph builder will generate a query plan instead of a
 	// normal plan. This is used for the "terraform query" command.
@@ -313,7 +321,10 @@ func (b *PlanGraphBuilder) Steps() []GraphTransformer {
 		&ForcedCBDTransformer{},
 
 		// Close any ephemeral resource instances.
-		&ephemeralResourceCloseTransformer{skip: b.Operation == walkValidate},
+		&ephemeralResourceCloseTransformer{
+			skip: b.Operation == walkValidate,
+			hold: b.EphemeralHold,
+		},
 
 		// Close opened plugin connections
 		&CloseProviderTransformer{},

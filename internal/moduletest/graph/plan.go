@@ -126,14 +126,19 @@ func plan(ctx *EvalContext, tfCtx *terraform.Context, file *configs.TestFile, ru
 				return plans.NormalMode
 			}
 		}(),
-		Targets:                    targets,
-		ForceReplace:               replaces,
-		SkipRefresh:                !run.Options.Refresh,
-		SetVariables:               variables,
-		ExternalReferences:         references,
-		ExternalProviders:          providers,
-		Overrides:                  ctx.GetOverrides(run.Name),
-		DeferralAllowed:            ctx.deferralAllowed,
+		Targets:            targets,
+		ForceReplace:       replaces,
+		SkipRefresh:        !run.Options.Refresh,
+		SetVariables:       variables,
+		ExternalReferences: references,
+		ExternalProviders:  providers,
+		Overrides:          ctx.GetOverrides(run.Name),
+		DeferralAllowed:    ctx.deferralAllowed,
+
+		// FIXME: Currently, terraform test and it's usage of ephemeral outputs
+		// violates the ephemeral resource lifecycle (Open, Renew, Close), as any
+		// ephemeral resources that produce the values we use are already closed before
+		// the test runtime receives them.
 		AllowRootEphemeralOutputs:  true,
 		AllowRootDeprecatedOutputs: true,
 	}

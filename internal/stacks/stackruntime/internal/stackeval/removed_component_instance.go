@@ -135,7 +135,15 @@ func (r *RemovedComponentInstance) ModuleTreePlan(ctx context.Context) (*plans.P
 			DeferralAllowed:            true,
 			ExternalDependencyDeferred: deferred,
 			Forget:                     forget,
-			AllowRootEphemeralOutputs:  false, // TODO(issues/37822): Enable this.
+
+			// Components can't produce ephemeral outputs as their ordering during destroy would create a cycle with any
+			// components referencing the ephemeral output (or indirectly referencing it, for example, via a provider). Ephemeral
+			// values can't be stored in plan/state (thus it must be computed on every run) and the order of components is reversed
+			// during destroy.
+			//
+			// The only way to produce ephemeral data in stacks is with the ephemeral_module block as the results are never stored in
+			// plan/state and they cannot contain managed resources (as they can't be destroyed).
+			AllowRootEphemeralOutputs:  false,
 			AllowRootDeprecatedOutputs: false, // Stacks does not yet support deprecated values.
 			PolicyClient:               r.main.PolicyClient(),
 
@@ -232,7 +240,7 @@ func (r *RemovedComponentInstance) ApplyModuleTreePlan(ctx context.Context, plan
 	// unknown variables. With that in mind, we can just the plan directly
 	// onto the shared function with no modifications.
 
-	return ApplyComponentPlan(ctx, r.main, plan, r.call.config.config.ProviderConfigs, r)
+	return ApplyComponentPlan(ctx, r.main, plan, nil, r.call.config.config.ProviderConfigs, r)
 }
 
 func (r *RemovedComponentInstance) ApplyResult(ctx context.Context) (*ComponentInstanceApplyResult, tfdiags.Diagnostics) {
