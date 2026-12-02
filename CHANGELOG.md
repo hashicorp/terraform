@@ -1,5 +1,8 @@
 ## 1.17.3 (December 2, 2026)
 
+NOTES:
+
+This patch release contains dependency bumps ([#39564](https://github.com/hashicorp/terraform/pull/39564)) and upgrades the version of Go used to build the Terraform binary to Go 1.26.11 ([#39540](https://github.com/hashicorp/terraform/pull/39540)).
 
 ## 1.17.2 (November 11, 2026)
 
