@@ -456,7 +456,10 @@ func writeConfigNestedTypeAttribute(addr addrs.AbsResourceInstance, buf *strings
 func writeConfigBlocksFromExisting(addr addrs.AbsResourceInstance, buf *strings.Builder, stateVal cty.Value, blocks map[string]*configschema.NestedBlock, indent int) tfdiags.Diagnostics {
 	var diags tfdiags.Diagnostics
 
-	if len(blocks) == 0 {
+	// A list resource can return a typed null value for an element that the
+	// provider did not populate. There are then no nested blocks to write, and
+	// calling GetAttr on the null object below would panic.
+	if stateVal.IsNull() || len(blocks) == 0 {
 		return diags
 	}
 
@@ -478,6 +481,15 @@ func writeConfigBlocksFromExisting(addr addrs.AbsResourceInstance, buf *strings.
 
 func writeConfigNestedTypeAttributeFromExisting(addr addrs.AbsResourceInstance, buf *strings.Builder, name string, schema *configschema.Attribute, stateVal cty.Value, indent int) tfdiags.Diagnostics {
 	var diags tfdiags.Diagnostics
+
+	// A list resource can return a typed null object for an element that the
+	// provider did not populate. Every nested attribute is then null, so there
+	// is nothing to read out of stateVal and calling GetAttr on it would panic.
+	if stateVal.IsNull() {
+		buf.WriteString(strings.Repeat(" ", indent))
+		buf.WriteString(fmt.Sprintf("%s = null\n", name))
+		return diags
+	}
 
 	switch schema.NestedType.Nesting {
 	case configschema.NestingSingle:

@@ -1255,3 +1255,48 @@ func TestGenerateResourceContentsString(t *testing.T) {
 		})
 	}
 }
+
+func TestGenerateResourceContentsNullValue(t *testing.T) {
+	addr := addrs.Resource{Mode: addrs.ManagedResourceMode, Type: "test_resource", Name: "example"}.
+		Instance(addrs.NoKey).Absolute(addrs.RootModuleInstance)
+	schema := &configschema.Block{
+		Attributes: map[string]*configschema.Attribute{
+			"value": {Type: cty.String, Optional: true},
+			"timeouts": {
+				NestedType: &configschema.Object{
+					Attributes: map[string]*configschema.Attribute{
+						"create": {Type: cty.String, Optional: true},
+					},
+					Nesting: configschema.NestingSingle,
+				},
+				Optional: true,
+			},
+		},
+		BlockTypes: map[string]*configschema.NestedBlock{
+			"network": {
+				Nesting: configschema.NestingList,
+				Block: configschema.Block{Attributes: map[string]*configschema.Attribute{
+					"address": {Type: cty.String, Optional: true},
+				}},
+			},
+		},
+	}
+
+	// A list-resource response can carry a typed null object for an element
+	// that the provider did not populate. Generating configuration from such
+	// a value must not panic.
+	configVal := cty.NullVal(schema.ImpliedType())
+
+	got, diags := GenerateResourceContents(addr, schema, addrs.LocalProviderConfig{LocalName: "test"}, configVal, false)
+	if diags.HasErrors() {
+		t.Fatal(diags.Err())
+	}
+	want := strings.TrimSpace(`
+resource "test_resource" "example" {
+  timeouts = null
+  value    = null
+}`)
+	if diff := cmp.Diff(want, got.String()); diff != "" {
+		t.Errorf("unexpected config (-want +got):\n%s", diff)
+	}
+}
