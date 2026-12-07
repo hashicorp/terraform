@@ -93,6 +93,20 @@ func TestStateMigrateArgs_invalid(t *testing.T) {
 		expectedDiags tfdiags.Diagnostics
 	}{
 		{
+			rawArgs: []string{"-invalid"},
+			expectedArgs: &StateMigrate{
+				InputEnabled: true,
+				ViewType:     ViewHuman,
+			},
+			expectedDiags: tfdiags.Diagnostics{
+				tfdiags.Sourceless(
+					tfdiags.Error,
+					"Failed to parse command-line flags",
+					"flag provided but not defined: -invalid",
+				),
+			},
+		},
+		{
 			rawArgs: []string{"-input=false", "-source-provider-lock-file", invalidLockFilePath},
 			expectedArgs: &StateMigrate{
 				SourceLockFilePath:      invalidLockFilePath,
