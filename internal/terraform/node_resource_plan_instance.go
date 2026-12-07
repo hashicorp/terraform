@@ -530,7 +530,7 @@ func (n *NodePlannableResourceInstance) managedResourceExecute(ctx EvalContext) 
 		// In this case we skipped planning changes and therefore need to report the deferral
 		// here, if there was one.
 		if refreshDeferred != nil {
-			ctx.Deferrals().ReportResourceInstanceDeferred(addr, deferred.Reason, &plans.ResourceInstanceChange{
+			change := &plans.ResourceInstanceChange{
 				Addr:         n.Addr,
 				PrevRunAddr:  n.Addr,
 				ProviderAddr: n.ResolvedProvider,
@@ -539,8 +539,15 @@ func (n *NodePlannableResourceInstance) managedResourceExecute(ctx EvalContext) 
 					Before: priorInstanceRefreshState.Value,
 					After:  instanceRefreshState.Value,
 				},
-			})
+			}
+			ctx.Deferrals().ReportResourceInstanceDeferred(addr, deferred.Reason, change)
 			n.reportDeferredActionTriggers(ctx)
+		}
+
+		// We also need to record the attribute origins for policy, since this
+		// resource will also be sent for policy evaluation.
+		if !diags.HasErrors() {
+			diags = diags.Append(n.prepareForPolicy(ctx))
 		}
 
 		return diags
@@ -698,15 +705,41 @@ func (n *NodePlannableResourceInstance) finalizePlan(ctx EvalContext, deferred, 
 	)
 	diags = diags.Append(checkDiags)
 
-	// An existing object can retain a semantically equivalent prior value,
-	// including during replacement. Only an absent prior object rules that out.
-	policyState := ctx.PolicyState()
-	if !diags.HasErrors() && policyState != nil && policyState.origins != nil && !n.preDestroyRefresh && change.Action == plans.Create && change.Before.IsNull() {
-		addr := n.ResourceInstanceAddr()
-		paths := ctx.PolicyClient().Config().ComparisonPaths(addr.Resource.Resource.Type)
-		recordPolicyOrigins(ctx, addr, n.Config, n.Schema.Body, paths)
+	if !diags.HasErrors() {
+		diags = diags.Append(n.prepareForPolicy(ctx))
 	}
 
+	return diags
+}
+
+// prepareForPolicy prepares attribute origins after resource planning succeeds.
+// The completed walk's collector still prepares the resource inventory and values.
+func (n *NodePlannableResourceInstance) prepareForPolicy(ctx EvalContext) tfdiags.Diagnostics {
+	var diags tfdiags.Diagnostics
+	policyState := ctx.PolicyState()
+	if policyState == nil || policyState.origins == nil {
+		return diags
+	}
+	if n.preDestroyRefresh {
+		return diags
+	}
+
+	// TODO: Sometimes providers would retain semantically equivalent prior values,
+	// including during replacement, and hence the value used for the resource is the prior
+	// value, and not the new value that the config references. This may also show up
+	// during refresh-only plan.
+	// For now, we assume that the configured value is the final value,
+	// and is used when recording attribute origins.
+	addr := n.ResourceInstanceAddr()
+	paths := ctx.PolicyClient().Config().ComparisonPaths(addr.Resource.Resource.Type)
+	if len(paths) == 0 {
+		return diags
+	}
+	providerSchema, err := ctx.ProviderSchema(n.ResolvedProvider)
+	if err != nil {
+		return diags.Append(err)
+	}
+	recordPolicyOrigins(ctx, addr, n.Config, providerSchema, paths)
 	return diags
 }
 

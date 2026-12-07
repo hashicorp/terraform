@@ -549,6 +549,7 @@ func TestContext2Apply_PolicyEvaluation_WriteOnly(t *testing.T) {
 				if diff := cmp.Diff(req.Meta, &proto.ResourceMetadata{
 					ProviderType: "ephem",
 					Operation:    proto.Operation_UPDATE,
+					Address:      "ephem_write_only.wo",
 				}, protocmp.Transform()); diff != "" {
 					t.Fatalf("invalid resource metadata: %s", diff)
 				}
@@ -774,6 +775,7 @@ func TestContext2Apply_PolicyEvaluation_NoResourceAfterPolicy(t *testing.T) {
 		if diff := cmp.Diff(req.Meta, &proto.ResourceMetadata{
 			ProviderType: "test",
 			Operation:    proto.Operation_CREATE,
+			Address:      "test_instance.test[" + req.Attrs.Raw.GetAttr("value").AsString() + "]",
 		}, protocmp.Transform()); diff != "" {
 			t.Errorf("Invalid resource metadata: %s", diff)
 		}
@@ -910,6 +912,7 @@ resource "test_resource" "test" {
 				if diff := cmp.Diff(req.Meta, &proto.ResourceMetadata{
 					ProviderType: "test",
 					Operation:    tc.expectOp,
+					Address:      "test_resource.test",
 				}, protocmp.Transform()); diff != "" {
 					t.Fatalf("unexpected resource metadata (-got +want):\n%s", diff)
 				}
@@ -1022,6 +1025,7 @@ func TestContext2Apply_PolicyEvaluation_NoOpOperation(t *testing.T) {
 				if diff := cmp.Diff(req.Meta, &proto.ResourceMetadata{
 					ProviderType: "test",
 					Operation:    proto.Operation_NO_OP,
+					Address:      "test_resource.test",
 				}, protocmp.Transform()); diff != "" {
 					t.Fatalf("unexpected resource metadata (-got +want):\n%s", diff)
 				}

@@ -150,9 +150,11 @@ func TestContext2Plan_PolicyEvaluation(t *testing.T) {
 					expectedMeta := &proto.ResourceMetadata{
 						ProviderType: "test",
 						Operation:    proto.Operation_CREATE,
+						Address:      "test_resource.test",
 					}
 					if req.Target == "test_instance" {
 						expectedMeta.ModulePath = "module.child"
+						expectedMeta.Address = "module.child.test_instance.test"
 					}
 
 					if diff := cmp.Diff(req.Meta, expectedMeta, protocmp.Transform()); diff != "" {
@@ -337,9 +339,11 @@ func TestContext2Plan_PolicyEvaluation(t *testing.T) {
 					expectedMeta := &proto.ResourceMetadata{
 						ProviderType: "test",
 						Operation:    proto.Operation_NO_OP,
+						Address:      "test_resource.test",
 					}
 					if req.Target == "test_instance" {
 						expectedMeta.Operation = proto.Operation_DELETE
+						expectedMeta.Address = "test_instance.child"
 					}
 					if diff := cmp.Diff(req.Meta, expectedMeta, protocmp.Transform()); diff != "" {
 						t.Errorf("Invalid resource metadata: %s", diff)
@@ -414,9 +418,11 @@ func TestContext2Plan_PolicyEvaluation(t *testing.T) {
 					expectedMeta := &proto.ResourceMetadata{
 						ProviderType: "test",
 						Operation:    proto.Operation_CREATE,
+						Address:      "test_resource.test",
 					}
 					if req.Target == "test_instance" {
 						expectedMeta.ModulePath = "module.child"
+						expectedMeta.Address = "module.child.test_instance.test"
 					}
 
 					if diff := cmp.Diff(req.Meta, expectedMeta, protocmp.Transform()); diff != "" {
@@ -552,6 +558,7 @@ func TestContext2Plan_PolicyEvaluation(t *testing.T) {
 					if diff := cmp.Diff(req.Meta, &proto.ResourceMetadata{
 						ProviderType: "test",
 						Operation:    proto.Operation_DELETE,
+						Address:      "test_resource.test",
 					}, protocmp.Transform()); diff != "" {
 						t.Errorf("Invalid resource metadata: %s", diff)
 					}
@@ -630,9 +637,10 @@ func TestContext2Plan_PolicyEvaluation(t *testing.T) {
 			prepareExpectations: func(t *testing.T, data *data) {
 				data.policy.EvaluateFn = func(ctx context.Context, req policy.EvaluationRequest[*proto.ResourceMetadata]) policy.EvaluationResponse {
 					data.policyEvalCalls++
-					if diff := cmp.Diff(req.Meta, proto.ResourceMetadata{
+					if diff := cmp.Diff(req.Meta, &proto.ResourceMetadata{
 						ProviderType: "test",
 						Operation:    proto.Operation_DELETE,
+						Address:      "test_resource.test",
 					}, protocmp.Transform()); diff != "" {
 						t.Errorf("Invalid resource metadata: %s", diff)
 					}
@@ -725,6 +733,7 @@ func TestContext2Plan_PolicyEvaluation(t *testing.T) {
 					if diff := cmp.Diff(req.Meta, &proto.ResourceMetadata{
 						ProviderType: "test",
 						Operation:    proto.Operation_CREATE,
+						Address:      "test_resource.test",
 					}, protocmp.Transform()); diff != "" {
 						t.Errorf("Invalid resource metadata: %s", diff)
 					}
@@ -786,6 +795,7 @@ func TestContext2Plan_PolicyEvaluation(t *testing.T) {
 					if diff := cmp.Diff(req.Meta, &proto.ResourceMetadata{
 						ProviderType: "test",
 						Operation:    proto.Operation_UPDATE,
+						Address:      "test_resource.test",
 					}, protocmp.Transform()); diff != "" {
 						t.Errorf("Invalid resource metadata: %s", diff)
 					}
@@ -1058,6 +1068,7 @@ func TestContext2Plan_PolicyEvaluation(t *testing.T) {
 						ProviderType: "test",
 						Operation:    proto.Operation_DELETE,
 						ModulePath:   "module.child",
+						Address:      "module.child.test_resource.test",
 					}, protocmp.Transform()); diff != "" {
 						t.Errorf("Invalid resource metadata: %s", diff)
 					}
@@ -1503,6 +1514,7 @@ func TestContext2Plan_PolicyEvaluation_RedactedPaths(t *testing.T) {
 	if diff := cmp.Diff(policyClient.EvaluateRequest.Meta, &proto.ResourceMetadata{
 		ProviderType: "test",
 		Operation:    proto.Operation_UPDATE,
+		Address:      "test_resource.test",
 	}, protocmp.Transform()); diff != "" {
 		t.Fatalf("invalid resource metadata: %s", diff)
 	}
@@ -1571,6 +1583,7 @@ func TestContext2Plan_PolicyEvaluation_WriteOnly(t *testing.T) {
 				if diff := cmp.Diff(req.Meta, &proto.ResourceMetadata{
 					ProviderType: "ephem",
 					Operation:    proto.Operation_UPDATE,
+					Address:      "ephem_write_only.wo",
 				}, protocmp.Transform()); diff != "" {
 					t.Fatalf("invalid resource metadata: %s", diff)
 				}
@@ -1748,6 +1761,7 @@ func TestContext2Plan_PolicyEvaluation_NoResourceRunsAfterPolicy(t *testing.T) {
 		if diff := cmp.Diff(req.Meta, &proto.ResourceMetadata{
 			ProviderType: "test",
 			Operation:    proto.Operation_CREATE,
+			Address:      fmt.Sprintf("test_instance.test[%s]", req.Attrs.Raw.GetAttr("value").AsString()),
 		}, protocmp.Transform()); diff != "" {
 			t.Errorf("Invalid resource metadata: %s", diff)
 		}
@@ -1824,6 +1838,7 @@ func TestContext2Plan_PolicyEvaluation_ManagedResourcesOnly(t *testing.T) {
 		if diff := cmp.Diff(req.Meta, &proto.ResourceMetadata{
 			ProviderType: "test",
 			Operation:    proto.Operation_CREATE,
+			Address:      "test_resource.test",
 		}, protocmp.Transform()); diff != "" {
 			t.Errorf("Invalid resource metadata: %s", diff)
 		}
@@ -1948,6 +1963,7 @@ resource_policy "test_resource" "policy_name" {
 		if diff := cmp.Diff(req.Meta, &proto.ResourceMetadata{
 			ProviderType: "test",
 			Operation:    proto.Operation_NO_OP,
+			Address:      "test_resource.a",
 		}, protocmp.Transform()); diff != "" {
 			t.Errorf("Invalid resource metadata: %s", diff)
 		}
@@ -2255,6 +2271,7 @@ func TestContext2Plan_PolicyEvaluation_RefreshOnly(t *testing.T) {
 		if diff := cmp.Diff(req.Meta, &proto.ResourceMetadata{
 			ProviderType: "test",
 			Operation:    proto.Operation_NO_OP,
+			Address:      "test_object.a",
 		}, protocmp.Transform()); diff != "" {
 			t.Fatalf("invalid resource metadata: %s", diff)
 		}
@@ -2307,7 +2324,7 @@ func TestContext2Plan_PolicyEvaluation_RefreshOnly(t *testing.T) {
 	tfdiags.AssertNoDiagnostics(t, diags)
 
 	if evalCount != 1 {
-		t.Fatalf("expected exactly 3 policy evaluations, got %d", evalCount)
+		t.Fatalf("expected exactly 1 resource policy evaluation, got %d", evalCount)
 	}
 	if !policyClient.EvaluateCalled {
 		t.Fatal("expected resource policy evaluation during refresh-only planning")
@@ -3011,6 +3028,7 @@ func TestContext2Plan_PolicyEvaluation_NoOpOperation(t *testing.T) {
 		if diff := cmp.Diff(req.Meta, &proto.ResourceMetadata{
 			ProviderType: "test",
 			Operation:    proto.Operation_NO_OP,
+			Address:      "test_resource.test",
 		}, protocmp.Transform()); diff != "" {
 			t.Fatalf("unexpected resource metadata (-got +want):\n%s", diff)
 		}
@@ -3126,6 +3144,7 @@ func TestContext2Plan_PolicyEvaluation_RefreshOnlyOperation(t *testing.T) {
 		if diff := cmp.Diff(req.Meta, &proto.ResourceMetadata{
 			ProviderType: "test",
 			Operation:    proto.Operation_NO_OP,
+			Address:      "test_resource.test",
 		}, protocmp.Transform()); diff != "" {
 			t.Fatalf("unexpected resource metadata (-got +want):\n%s", diff)
 		}

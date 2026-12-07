@@ -5,12 +5,13 @@ package terraform
 
 import (
 	"fmt"
-	"github.com/hashicorp/hcl/v2"
-	"github.com/hashicorp/hcl/v2/hclsyntax"
-	"github.com/hashicorp/terraform/internal/configs"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
+	"github.com/hashicorp/terraform/internal/configs"
 
 	"github.com/zclconf/go-cty/cty"
 
@@ -79,7 +80,13 @@ resource "test_target" "subject" {
 			if tc.path != nil {
 				paths = []cty.Path{ctyutil.NormalizePath(tc.path)}
 			}
-			recordPolicyOrigins(ctx, addr, resource, schema, paths)
+			ctx.ProviderSchemaSchema = providers.ProviderSchema{ResourceTypes: map[string]providers.Schema{
+				"test_target": {Body: schema},
+				"test_source": {Body: &configschema.Block{Attributes: map[string]*configschema.Attribute{
+					"identity": {Type: cty.String, Computed: true},
+				}}},
+			}}
+			recordPolicyOrigins(ctx, addr, resource, ctx.ProviderSchemaSchema, paths)
 			path := tc.path
 			if path == nil {
 				path = settingsID
@@ -191,6 +198,13 @@ func TestRecordResourceReferencesSchemaSafety(t *testing.T) {
 			}},
 			expression: "{ id = test_source.a.id }", path: cty.GetAttrPath("value").GetAttr("id"),
 		},
+		"dynamic source type": {
+			attribute: &configschema.Attribute{Type: cty.String, Required: true}, sourceType: cty.DynamicPseudoType,
+		},
+		"invalid source list index": {
+			attribute: &configschema.Attribute{Type: cty.String, Required: true}, sourceType: cty.List(cty.String),
+			expression: `test_source.a.id["key"]`,
+		},
 		"static source list element": {
 			attribute: &configschema.Attribute{Type: cty.String, Required: true}, sourceType: cty.List(cty.String),
 			expression: "test_source.a.id[0]", sourcePath: cty.GetAttrPath("id").IndexInt(0), want: true,
@@ -229,7 +243,8 @@ resource "test_target" "b" { value = %s }
 			}
 			addr := mustResourceInstanceAddr("test_target.b")
 			schema := &configschema.Block{Attributes: map[string]*configschema.Attribute{"value": tc.attribute}}
-			recordPolicyOrigins(ctx, addr, config.Module.ResourceByAddr(addr.Resource.Resource), schema, []cty.Path{ctyutil.NormalizePath(tc.path)})
+			ctx.ProviderSchemaSchema.ResourceTypes["test_target"] = providers.Schema{Body: schema}
+			recordPolicyOrigins(ctx, addr, config.Module.ResourceByAddr(addr.Resource.Resource), ctx.ProviderSchemaSchema, []cty.Path{ctyutil.NormalizePath(tc.path)})
 			origin, ok := graph.origin(globalref.ResourceAttr{Resource: addr, Attr: tc.path})
 			if ok != tc.want {
 				t.Fatalf("origin recorded = %t, want %t; origin = %s", ok, tc.want, origin.DebugString())
@@ -242,6 +257,181 @@ resource "test_target" "b" { value = %s }
 			}
 			if ctx.EvaluateExprCalled || ctx.EvaluateBlockCalled {
 				t.Error("recording origins must not reevaluate configuration")
+			}
+		})
+	}
+}
+
+func TestRecordResourceReferencesProviderIdentity(t *testing.T) {
+	for name, tc := range map[string]struct {
+		sourceProvider string
+		want           bool
+	}{
+		"same provider alias": {sourceProvider: "test.source", want: true},
+		"different provider":  {sourceProvider: "other"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			config := testModuleInline(t, map[string]string{"main.tf": fmt.Sprintf(`
+terraform {
+  required_providers {
+    test = { source = "hashicorp/test" }
+    other = { source = "example/test" }
+  }
+}
+provider "test" { alias = "source" }
+resource "test_item" "source" { provider = %s }
+resource "test_item" "target" {
+  provider = test
+  id = test_item.source.id
+}
+`, tc.sourceProvider)})
+			schema := providers.ProviderSchema{ResourceTypes: map[string]providers.Schema{
+				"test_item": {Body: &configschema.Block{Attributes: map[string]*configschema.Attribute{
+					"id": {Type: cty.String, Required: true},
+				}}},
+			}}
+			graph := newPolicyWalkState(true)
+			ctx := &MockEvalContext{ConfigValue: config, PolicyStateValue: graph}
+			addr := mustResourceInstanceAddr("test_item.target")
+			recordPolicyOrigins(ctx, addr, config.Module.ResourceByAddr(addr.Resource.Resource), schema, []cty.Path{ctyutil.NormalizePath(cty.GetAttrPath("id"))})
+			origin, ok := graph.origin(globalref.ResourceAttr{Resource: addr, Attr: cty.GetAttrPath("id")})
+			if ok != tc.want {
+				t.Fatalf("origin recorded = %t, want %t", ok, tc.want)
+			}
+			if ok && origin.DebugString() != "test_item.source.id" {
+				t.Errorf("unexpected origin %s", origin.DebugString())
+			}
+		})
+	}
+}
+
+func TestRecordResourceReferencesMissingSchemas(t *testing.T) {
+	stringSchema := &configschema.Block{Attributes: map[string]*configschema.Attribute{
+		"id": {Type: cty.String, Required: true},
+	}}
+	for name, tc := range map[string]struct {
+		source, destination *configschema.Block
+		expression          string
+		omitSource          bool
+		omitDestination     bool
+	}{
+		"both nil bodies":                {},
+		"missing source resource schema": {destination: stringSchema, omitSource: true},
+		"nil source body":                {destination: stringSchema},
+		"missing source attribute":       {source: &configschema.Block{}, destination: stringSchema},
+		"invalid source path":            {source: stringSchema, destination: stringSchema, expression: "test_source.a.id.missing"},
+		"missing source object member": {
+			source: &configschema.Block{Attributes: map[string]*configschema.Attribute{
+				"id": {Type: cty.Object(map[string]cty.Type{"present": cty.String}), Computed: true},
+			}},
+			destination: stringSchema, expression: "test_source.a.id.missing",
+		},
+		"missing destination resource schema": {source: stringSchema, omitDestination: true},
+		"nil destination body":                {source: stringSchema},
+		"missing destination attribute":       {source: stringSchema, destination: &configschema.Block{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if tc.expression == "" {
+				tc.expression = "test_source.a.id"
+			}
+			config := testModuleInline(t, map[string]string{"main.tf": `
+resource "test_source" "a" {}
+resource "test_target" "b" { id = ` + tc.expression + ` }
+`})
+			schema := providers.ProviderSchema{ResourceTypes: map[string]providers.Schema{}}
+			if !tc.omitSource {
+				schema.ResourceTypes["test_source"] = providers.Schema{Body: tc.source}
+			}
+			if !tc.omitDestination {
+				schema.ResourceTypes["test_target"] = providers.Schema{Body: tc.destination}
+			}
+			graph := newPolicyWalkState(true)
+			ctx := &MockEvalContext{ConfigValue: config, PolicyStateValue: graph}
+			addr := mustResourceInstanceAddr("test_target.b")
+			recordPolicyOrigins(ctx, addr, config.Module.ResourceByAddr(addr.Resource.Resource), schema, []cty.Path{ctyutil.NormalizePath(cty.GetAttrPath("id"))})
+			if origin, ok := graph.origin(globalref.ResourceAttr{Resource: addr, Attr: cty.GetAttrPath("id")}); ok {
+				t.Errorf("unexpected origin %s", origin.DebugString())
+			}
+		})
+	}
+}
+
+func TestRecordResourceReferencesDataSourceSchema(t *testing.T) {
+	config := testModuleInline(t, map[string]string{"main.tf": `
+data "test_item" "source" {}
+resource "test_item" "target" { id = data.test_item.source.id }
+`})
+	addr := mustResourceInstanceAddr("test_item.target")
+	block := func(ty cty.Type) *configschema.Block {
+		return &configschema.Block{Attributes: map[string]*configschema.Attribute{
+			"id": {Type: ty, Optional: true},
+		}}
+	}
+	for name, tc := range map[string]struct {
+		sourceType cty.Type
+		want       bool
+	}{
+		"matching data schema": {sourceType: cty.String, want: true},
+		"different data type":  {sourceType: cty.Number},
+	} {
+		t.Run(name, func(t *testing.T) {
+			schema := providers.ProviderSchema{
+				ResourceTypes: map[string]providers.Schema{"test_item": {Body: block(cty.String)}},
+				DataSources:   map[string]providers.Schema{"test_item": {Body: block(tc.sourceType)}},
+			}
+			graph := newPolicyWalkState(true)
+			ctx := &MockEvalContext{ConfigValue: config, PolicyStateValue: graph}
+			recordPolicyOrigins(ctx, addr, config.Module.ResourceByAddr(addr.Resource.Resource), schema, []cty.Path{ctyutil.NormalizePath(cty.GetAttrPath("id"))})
+			origin, ok := graph.origin(globalref.ResourceAttr{Resource: addr, Attr: cty.GetAttrPath("id")})
+			if ok != tc.want {
+				t.Fatalf("origin recorded = %t, want %t", ok, tc.want)
+			}
+			if ok && origin.DebugString() != "data.test_item.source.id" {
+				t.Errorf("unexpected origin %s", origin.DebugString())
+			}
+		})
+	}
+}
+
+func TestPrepareForPolicySchemaLookup(t *testing.T) {
+	for name, tc := range map[string]struct {
+		trackOrigins bool
+		emptyPaths   bool
+		preDestroy   bool
+		wantLookup   bool
+	}{
+		"schema error":        {trackOrigins: true, wantLookup: true},
+		"no compared paths":   {trackOrigins: true, emptyPaths: true},
+		"disabled origins":    {},
+		"pre-destroy refresh": {trackOrigins: true, preDestroy: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := policy.NewTestMockClient(t)
+			if !tc.emptyPaths {
+				client.ConfigValue.Relationships = map[string][]policy.Relationship{"test_source": {{
+					Name: "targets", KeyType: "test_source", ValueType: "test_target",
+					Matches: []policy.Match{{{KeyPath: cty.GetAttrPath("id"), ValuePath: cty.GetAttrPath("id")}}},
+				}}}
+			}
+			graph := newPolicyWalkState(tc.trackOrigins)
+			ctx := &MockEvalContext{
+				PolicyStateValue: graph, PolicyClientValue: client,
+				ProviderSchemaError: fmt.Errorf("schema unavailable"),
+			}
+			n := &NodePlannableResourceInstance{
+				NodeAbstractResourceInstance: &NodeAbstractResourceInstance{
+					Addr: mustResourceInstanceAddr("test_target.b"), preDestroyRefresh: tc.preDestroy,
+				},
+			}
+			diags := n.prepareForPolicy(ctx)
+			if ctx.ProviderSchemaCalled != tc.wantLookup || diags.HasErrors() != tc.wantLookup {
+				t.Fatalf("schema lookup = %t, diagnostics = %s; want lookup/error = %t", ctx.ProviderSchemaCalled, diags.Err(), tc.wantLookup)
+			}
+			if tc.wantLookup && diags.Err().Error() != "schema unavailable" {
+				t.Fatalf("unexpected diagnostics: %s", diags.Err())
+			}
+			if len(graph.origins) != 0 {
+				t.Fatal("schema lookup failure must not record an origin")
 			}
 		})
 	}
@@ -290,8 +480,9 @@ resource "test_target" "b" { id = test_source.a.id }
 		t.Fatal("relationships must enable the reference graph")
 	}
 	targetAddr := mustResourceInstanceAddr("test_target.b")
-	if origin, ok := walker.PolicyState.origin(globalref.ResourceAttr{Resource: targetAddr, Attr: cty.GetAttrPath("id")}); ok {
-		t.Errorf("refresh-only recorded a copy without planning configuration: %s", origin.DebugString())
+	origin, ok := walker.PolicyState.origin(globalref.ResourceAttr{Resource: targetAddr, Attr: cty.GetAttrPath("id")})
+	if !ok || !origin.Resource.Equal(mustResourceInstanceAddr("test_source.a")) || !origin.Attr.Equals(cty.GetAttrPath("id")) {
+		t.Fatal("refresh-only must record the configured attribute origin")
 	}
 	for vertex := range walker.PolicyState.graph.VerticesSeq() {
 		if node, ok := vertex.(*nodeResourcePolicy); ok && node.ResourceAddr.Equal(targetAddr) {
@@ -302,6 +493,30 @@ resource "test_target" "b" { id = test_source.a.id }
 		}
 	}
 	t.Fatal("refresh-only did not schedule target policy evaluation")
+}
+
+func TestResourceOriginsRefreshOnlyAbsentState(t *testing.T) {
+	config := testModuleInline(t, map[string]string{"main.tf": `
+resource "test_target" "b" { id = "configured" }
+`})
+	p := new(testing_provider.MockProvider)
+	p.GetProviderSchemaResponse = getProviderSchemaResponseFromProviderSchema(&providerSchema{
+		ResourceTypes: map[string]*configschema.Block{
+			"test_target": {Attributes: map[string]*configschema.Attribute{"id": {Type: cty.String, Required: true}}},
+		},
+	})
+	p.PlanResourceChangeFn = func(req providers.PlanResourceChangeRequest) providers.PlanResourceChangeResponse {
+		t.Error("refresh-only must not plan the absent resource")
+		return providers.PlanResourceChangeResponse{PlannedState: req.ProposedNewState}
+	}
+	ctx := testContext2(t, &ContextOpts{Providers: map[addrs.Provider]providers.Factory{
+		addrs.NewDefaultProvider("test"): testProviderFuncFixed(p),
+	}})
+	plan, diags := ctx.Plan(config, states.NewState(), &PlanOpts{Mode: plans.RefreshOnlyMode})
+	tfdiags.AssertNoErrors(t, diags)
+	if len(plan.Changes.Resources) != 0 {
+		t.Fatal("refresh-only must leave an absent resource uncreated")
+	}
 }
 
 func TestResourceOriginsAfterPlanFinalization(t *testing.T) {
@@ -320,9 +535,10 @@ resource "test_target" "b" { id = test_source.a.id }
 		want      bool
 	}{
 		"fresh create":                           {action: plans.Create, prior: cty.NullVal(before.Type()), want: true},
-		"replacement":                            {action: plans.DeleteThenCreate, prior: before},
-		"replacement create with nonnull before": {action: plans.Create, prior: before},
-		"imported prior":                         {action: plans.NoOp, prior: before, importing: true},
+		"replacement":                            {action: plans.DeleteThenCreate, prior: before, want: true},
+		"replacement create with nonnull before": {action: plans.Create, prior: before, want: true},
+		"update":                                 {action: plans.Update, prior: before, want: true},
+		"imported prior":                         {action: plans.NoOp, prior: before, importing: true, want: true},
 		"failed create finalization":             {action: plans.Create, prior: cty.NullVal(before.Type()), failWrite: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -347,6 +563,7 @@ resource "test_target" "b" { id = test_source.a.id }
 				ChecksState:    checks.NewState(config),
 				DeferralsState: deferring.NewDeferred(false),
 			}
+			ctx.ProviderProvider.(*testing_provider.MockProvider).GetProviderSchemaResponse = &ctx.ProviderSchemaSchema
 			instancePlanState := &states.ResourceInstanceObject{Value: after, Status: states.ObjectPlanned}
 			if tc.failWrite {
 				// Fail state serialization without disabling source-schema lookup:
@@ -452,17 +669,19 @@ output "id" { value = test_bucket.source.id }`,
 					PolicyStateValue: graph,
 					ConfigValue:      config,
 					ProviderSchemaSchema: providers.ProviderSchema{
-						ResourceTypes: map[string]providers.Schema{"test_bucket": {Body: sourceSchema}},
-						DataSources:   map[string]providers.Schema{"test_bucket": {Body: sourceSchema}},
+						ResourceTypes: map[string]providers.Schema{
+							"test_bucket": {Body: sourceSchema}, "test_access_block": {Body: subjectSchema},
+						},
+						DataSources: map[string]providers.Schema{"test_bucket": {Body: sourceSchema}},
 					},
 				}
-				recordPolicyOrigins(ctx, addr, config.Module.ResourceByAddr(addr.Resource.Resource), subjectSchema, []cty.Path{ctyutil.NormalizePath(cty.GetAttrPath("bucket"))})
+				recordPolicyOrigins(ctx, addr, config.Module.ResourceByAddr(addr.Resource.Resource), ctx.ProviderSchemaSchema, []cty.Path{ctyutil.NormalizePath(cty.GetAttrPath("bucket"))})
 				middleAddr := mustResourceInstanceAddr("test_bucket.middle")
 				middlePath := tc.middlePath
 				if middlePath == nil {
 					middlePath = cty.GetAttrPath("id")
 				}
-				recordPolicyOrigins(ctx, middleAddr, config.Module.ResourceByAddr(middleAddr.Resource.Resource), sourceSchema, []cty.Path{ctyutil.NormalizePath(middlePath)})
+				recordPolicyOrigins(ctx, middleAddr, config.Module.ResourceByAddr(middleAddr.Resource.Resource), ctx.ProviderSchemaSchema, []cty.Path{ctyutil.NormalizePath(middlePath)})
 				subject := globalref.ResourceAttr{Resource: addr, Attr: cty.GetAttrPath("bucket")}
 				origin, ok := graph.origin(subject)
 				if tc.want == "" {
@@ -546,7 +765,8 @@ resource "test_target" "b" {
 				for _, path := range paths {
 					comparisonPaths = append(comparisonPaths, ctyutil.NormalizePath(path))
 				}
-				recordPolicyOrigins(ctx, addr, config.Module.ResourceByAddr(addr.Resource.Resource), schema, comparisonPaths)
+				ctx.ProviderSchemaSchema.ResourceTypes["test_target"] = providers.Schema{Body: schema}
+				recordPolicyOrigins(ctx, addr, config.Module.ResourceByAddr(addr.Resource.Resource), ctx.ProviderSchemaSchema, comparisonPaths)
 				for i, path := range paths {
 					origin, ok := graph.origin(globalref.ResourceAttr{Resource: addr, Attr: path})
 					want := i == 0 || dynamic == ""
@@ -596,7 +816,8 @@ resource "test_access_block" "subject" {
 				}
 				paths := []cty.Path{cty.GetAttrPath("settings").GetAttr("id"), cty.GetAttrPath("settings").IndexString("id")}
 				comparisonPaths := []cty.Path{ctyutil.NormalizePath(paths[0])}
-				recordPolicyOrigins(ctx, addr, config.Module.ResourceByAddr(addr.Resource.Resource), schema, comparisonPaths)
+				ctx.ProviderSchemaSchema.ResourceTypes["test_access_block"] = providers.Schema{Body: schema}
+				recordPolicyOrigins(ctx, addr, config.Module.ResourceByAddr(addr.Resource.Resource), ctx.ProviderSchemaSchema, comparisonPaths)
 				// Dot and bracket access identify the same compared member.
 				source := globalref.ResourceAttr{Resource: mustResourceInstanceAddr("test_bucket.source"), Attr: cty.GetAttrPath("id")}
 				for _, path := range paths {
@@ -633,7 +854,13 @@ variable "key" { type = string }`,
 				schema := &configschema.Block{Attributes: map[string]*configschema.Attribute{
 					"settings": {Type: cty.Map(cty.String), Required: true},
 				}}
-				recordPolicyOrigins(ctx, addr, config.Module.ResourceByAddr(addr.Resource.Resource), schema, []cty.Path{ctyutil.NormalizePath(cty.GetAttrPath("settings").GetAttr("id"))})
+				ctx.ProviderSchemaSchema = providers.ProviderSchema{ResourceTypes: map[string]providers.Schema{
+					"test_target": {Body: schema},
+					"test_source": {Body: &configschema.Block{Attributes: map[string]*configschema.Attribute{
+						"id": {Type: cty.String, Computed: true},
+					}}},
+				}}
+				recordPolicyOrigins(ctx, addr, config.Module.ResourceByAddr(addr.Resource.Resource), ctx.ProviderSchemaSchema, []cty.Path{ctyutil.NormalizePath(cty.GetAttrPath("settings").GetAttr("id"))})
 				origin, ok := graph.origin(globalref.ResourceAttr{Resource: addr, Attr: cty.GetAttrPath("settings").GetAttr("id")})
 				if ok != tc.want {
 					t.Fatalf("origin recorded = %t (%s), want %t", ok, origin.DebugString(), tc.want)

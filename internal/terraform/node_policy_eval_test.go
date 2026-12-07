@@ -14,7 +14,6 @@ import (
 	"github.com/hashicorp/terraform/internal/configs"
 	"github.com/hashicorp/terraform/internal/configs/configschema"
 	"github.com/hashicorp/terraform/internal/dag"
-	"github.com/hashicorp/terraform/internal/lang/ctyutil"
 	"github.com/hashicorp/terraform/internal/lang/globalref"
 	"github.com/hashicorp/terraform/internal/plans"
 	"github.com/hashicorp/terraform/internal/plans/deferring"
@@ -469,72 +468,6 @@ output "id" { value = test_source.child.id }
 	})
 }
 
-func TestNodePolicyEval_OriginDirectCopyNullability(t *testing.T) {
-	unknown := cty.UnknownVal(cty.String)
-	nonnull := unknown.RefineNotNull()
-	for name, tc := range map[string]struct {
-		source, target cty.Value
-		writeOnly      bool
-		wantRelated    bool
-		wantComplete   bool
-	}{
-		"both nullable":                    {source: unknown, target: unknown},
-		"one hop conversion with nonnulls": {source: nonnull, target: cty.UnknownVal(cty.Number).RefineNotNull()},
-		"write only source is known null":  {source: cty.NullVal(cty.String), target: nonnull, writeOnly: true, wantComplete: true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			config := testModuleInline(t, map[string]string{"main.tf": `
-resource "test_source" "a" {}
-resource "test_target" "b" { id = test_source.a.id }
-`})
-			client := policy.NewTestMockClient(t)
-			client.ConfigValue.Relationships = map[string][]policy.Relationship{"test_source": {{
-				Name: "same_id", KeyType: "test_source", ValueType: "test_target",
-				Matches: []policy.Match{{{KeyPath: cty.GetAttrPath("id"), ValuePath: cty.GetAttrPath("id")}}},
-			}}}
-			refs := newPolicyWalkState(true)
-			graph := refs
-			sourceAddr := mustResourceInstanceAddr("test_source.a")
-			targetAddr := mustResourceInstanceAddr("test_target.b")
-			for _, resource := range []struct {
-				addr  addrs.AbsResourceInstance
-				value cty.Value
-			}{{sourceAddr, tc.source}, {targetAddr, tc.target}} {
-				graph.addResource(&policyResource{
-					Addr:  resource.addr,
-					Value: policy.CtyToPolicyValue(cty.ObjectVal(map[string]cty.Value{"id": resource.value})),
-				})
-			}
-			ctx := &MockEvalContext{
-				PolicyStateValue: graph, PolicyClientValue: client, ConfigValue: config,
-				ProviderSchemaSchema: providers.ProviderSchema{ResourceTypes: map[string]providers.Schema{
-					"test_source": {Body: &configschema.Block{Attributes: map[string]*configschema.Attribute{
-						"id": {Type: cty.String, Computed: !tc.writeOnly, Optional: tc.writeOnly, WriteOnly: tc.writeOnly},
-					}}},
-				}},
-				ChangesChanges: plans.NewChanges().SyncWrapper(), StateState: states.NewState().SyncWrapper(),
-				DeferralsState: deferring.NewDeferred(false),
-			}
-			recordPolicyOrigins(ctx, targetAddr, config.Module.ResourceByAddr(targetAddr.Resource.Resource),
-				&configschema.Block{Attributes: map[string]*configschema.Attribute{"id": {Type: tc.target.Type(), Required: true}}}, []cty.Path{ctyutil.NormalizePath(cty.GetAttrPath("id"))})
-			origin, ok := refs.origin(globalref.ResourceAttr{Resource: targetAddr, Attr: cty.GetAttrPath("id")})
-			if tc.writeOnly || !tc.source.Type().Equals(tc.target.Type()) {
-				if ok {
-					t.Error("write-only sources and conversions must not establish an exact copy")
-				}
-			} else if !ok || !origin.Resource.Equal(sourceAddr) || !origin.Attr.Equals(cty.GetAttrPath("id")) {
-				t.Fatal("direct edge must be retained regardless of the endpoints' nullable values")
-			}
-			tfdiags.AssertNoErrors(t, (&nodePolicyEval{}).Execute(ctx, walkPlan))
-			relation := graph.followRelationships(graph.resourceMap[sourceAddr.String()], client.Config().Relationships["test_source"])[0]
-			_, related := relation.Resources[targetAddr.String()]
-			if related != tc.wantRelated || relation.Complete != tc.wantComplete {
-				t.Errorf("related=%t complete=%t, want related=%t complete=%t", related, relation.Complete, tc.wantRelated, tc.wantComplete)
-			}
-		})
-	}
-}
-
 func TestNodePolicyEval_OriginExistingRequiredAttribute(t *testing.T) {
 	for name, tc := range map[string]struct {
 		forceReplace bool
@@ -646,8 +579,8 @@ resource "test_target" "b" {
 			} else if !targetID.RawEquals(cty.StringVal("1")) {
 				t.Fatalf("target did not retain its prior representation: %#v", targetID)
 			}
-			if _, related := relation.Resources[targetAddr.String()]; related || relation.Complete {
-				t.Error("an existing Required attribute is not a copy proof: its prior representation can be retained")
+			if _, related := relation.Resources[targetAddr.String()]; !related || !relation.Complete {
+				t.Error("configured attribute origins must relate existing objects under the configured-value assumption")
 			}
 			if tc.wantAction != plans.NoOp && tc.wantAction != plans.Update {
 				return

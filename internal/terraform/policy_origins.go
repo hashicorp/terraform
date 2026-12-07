@@ -17,6 +17,7 @@ import (
 	"github.com/hashicorp/terraform/internal/lang/ctyutil"
 	"github.com/hashicorp/terraform/internal/lang/format"
 	"github.com/hashicorp/terraform/internal/lang/globalref"
+	"github.com/hashicorp/terraform/internal/providers"
 )
 
 // recordOrigin stores a managed attribute's immediate source in the same module.
@@ -78,7 +79,8 @@ func policyAttributeKey(attr globalref.ResourceAttr) string {
 // given canonical comparison paths from policy.Config.ComparisonPaths. Relationship
 // validation must already have established that these select primitive values
 // in the resource's schema.
-func recordPolicyOrigins(ctx EvalContext, addr addrs.AbsResourceInstance, config *configs.Resource, schema *configschema.Block, paths []cty.Path) {
+func recordPolicyOrigins(ctx EvalContext, addr addrs.AbsResourceInstance, config *configs.Resource, providerSchema providers.ProviderSchema, paths []cty.Path) {
+	schema := providerSchema.SchemaForResourceAddr(addr.Resource.Resource).Body
 	if len(paths) == 0 || schema == nil || config == nil || config.Managed == nil || config.Managed.IgnoreAllChanges {
 		return
 	}
@@ -111,7 +113,7 @@ func recordPolicyOrigins(ctx EvalContext, addr addrs.AbsResourceInstance, config
 
 			// we walk the path and ensure that every schema metadata along the path
 			// can be valid destinations.
-			_, err := schema.WalkPath(current, func(_ cty.Path, attr *configschema.Attribute, _ *configschema.NestedBlock) error {
+			destType, err := schema.WalkPath(current, func(_ cty.Path, attr *configschema.Attribute, _ *configschema.NestedBlock) error {
 				if attr != nil && (attr.WriteOnly || attr.Computed) {
 					return current.NewErrorf("computed and write-only attributes cannot be origin destinations")
 				}
@@ -125,8 +127,24 @@ func recordPolicyOrigins(ctx EvalContext, addr addrs.AbsResourceInstance, config
 			if !ok {
 				return
 			}
-			// TODO: Establish source-schema/type eligibility before claiming an
-			// exact copy.
+
+			sourceAddr := source.Resource.Resource.Resource
+			sourceConfig := module.Module.ResourceByAddr(sourceAddr)
+
+			// Ensure no cross-provider references are supported
+			if sourceConfig == nil || sourceConfig.Provider != config.Provider {
+				return
+			}
+			sourceSchema := providerSchema.SchemaForResourceAddr(sourceAddr).Body
+			if sourceSchema == nil {
+				return
+			}
+			sourceType, ok := sourceSchema.TypeAtPath(source.Attr)
+			// both paths must be of the same type according to the schema
+			if !ok || sourceType.HasDynamicTypes() || !sourceType.Equals(destType) {
+				return
+			}
+			// TODO: Decide whether write-only sources can establish origins.
 			policyState.recordOrigin(globalref.ResourceAttr{Resource: addr, Attr: current}, source)
 			return
 		}
