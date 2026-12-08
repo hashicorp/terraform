@@ -3227,6 +3227,15 @@ func (n *NodeAbstractResourceInstance) reportDeferredActionTriggers(ctx EvalCont
 // change cannot be applied without the actions it triggers.
 func (n *NodeAbstractResourceInstance) planActionTriggers(ctx EvalContext, resRepData instances.RepetitionData, change *plans.ResourceInstanceChange) (invocations []*plans.ActionInvocationInstance, deferred bool, diags tfdiags.Diagnostics) {
 	for _, trigger := range n.actionTriggers {
+		// Skip triggers this change can't fire before evaluating their
+		// condition, which may not be valid for a delete, e.g. in a removed
+		// module instance or a destroy plan. Destroy events can't have a
+		// condition, so a delete never needs to evaluate one.
+		events := eventsForPlannedAction(trigger.config.Events, change.Action)
+		if len(events) == 0 {
+			continue
+		}
+
 		scope := ctx.EvaluationScope(n.Addr.Resource, nil, resRepData)
 		if trigger.config.Condition != nil {
 			cond, conditionEvalDiags := scope.EvalExpr(trigger.config.Condition, cty.Bool)
@@ -3246,7 +3255,7 @@ func (n *NodeAbstractResourceInstance) planActionTriggers(ctx EvalContext, resRe
 		// but we're just repeating the same plan. Refactoring is annoying
 		// though because the event is set within a nested interface inside a
 		// pointer to the ActionInvocationInstance.
-		for _, event := range eventsForPlannedAction(trigger.config.Events, change.Action) {
+		for _, event := range events {
 			for _, action := range trigger.actionRefs {
 				ai, actionDeferred, planDiags := n.planActionTrigger(ctx, resRepData, action, event, change)
 				diags = diags.Append(planDiags)

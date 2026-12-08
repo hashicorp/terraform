@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: Action trigger conditions could panic when module instances are removed
+time: 2026-12-07T08:34:08.314876-05:00
+custom:
+    Issue: "39616"

@@ -370,6 +370,46 @@ resource "test_object" "a" {
 				planOpts:               SimplePlanOpts(plans.DestroyMode, InputValues{}),
 			},
 
+			// Module variables are not evaluated in a destroy plan, but the
+			// condition doesn't need to be evaluated for events which a
+			// delete can't trigger.
+			"destroy run with condition": {
+				module: map[string]string{
+					"main.tf": `
+module "mod" {
+  source = "./mod"
+  flag = false
+}
+`,
+					"./mod/main.tf": `
+variable "flag" {
+  type = bool
+}
+
+resource "test_object" "a" {
+  lifecycle {
+    action_trigger {
+      events    = [before_update]
+      actions   = [action.test_action.hello]
+      condition = var.flag
+    }
+  }
+}
+
+action "test_action" "hello" {}
+`,
+				},
+				expectPlanActionCalled: false,
+				planOpts:               SimplePlanOpts(plans.DestroyMode, InputValues{}),
+
+				buildState: func(s *states.SyncState) {
+					s.SetResourceInstanceCurrent(mustResourceInstanceAddr("module.mod.test_object.a"), &states.ResourceInstanceObjectSrc{
+						AttrsJSON: []byte(`{}`),
+						Status:    states.ObjectReady,
+					}, mustProviderConfig(`provider["registry.terraform.io/hashicorp/test"]`))
+				},
+			},
+
 			"non-default provider namespace": {
 				module: map[string]string{
 					"main.tf": `
@@ -1309,6 +1349,50 @@ action "test_action" "bye" {
 					if !strings.Contains(warnings, "Reference to non-existent action instance") {
 						t.Errorf("expected warning about invalid action ref, got: %q", warnings)
 					}
+				},
+			},
+
+			// The condition can't be evaluated within a module instance which
+			// no longer exists, but it doesn't need to be evaluated at all
+			// for events which a delete can't trigger.
+			"orphaned module instance with condition": {
+				module: map[string]string{
+					"main.tf": `
+module "mod" {
+  for_each = {}
+  source = "./mod"
+}
+`,
+					"./mod/main.tf": `
+resource "test_object" "flag" {
+  name = "flag"
+}
+
+resource "test_object" "test" {
+  lifecycle {
+    action_trigger {
+      events    = [before_update]
+      actions   = [action.test_action.hello]
+      condition = test_object.flag.name == "flag"
+    }
+  }
+}
+
+action "test_action" "hello" {}
+`,
+				},
+				expectPlanActionCalled: false,
+
+				buildState: func(s *states.SyncState) {
+					s.SetResourceInstanceCurrent(mustResourceInstanceAddr(`module.mod["orphaned"].test_object.flag`), &states.ResourceInstanceObjectSrc{
+						AttrsJSON: []byte(`{"name":"flag"}`),
+						Status:    states.ObjectReady,
+					}, mustProviderConfig(`provider["registry.terraform.io/hashicorp/test"]`))
+
+					s.SetResourceInstanceCurrent(mustResourceInstanceAddr(`module.mod["orphaned"].test_object.test`), &states.ResourceInstanceObjectSrc{
+						AttrsJSON: []byte(`{}`),
+						Status:    states.ObjectReady,
+					}, mustProviderConfig(`provider["registry.terraform.io/hashicorp/test"]`))
 				},
 			},
 		},
