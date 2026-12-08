@@ -17,8 +17,7 @@ import (
 // a source range so that a helpful diagnostic can be printed in the event
 // that a particular constraint does not match.
 type VersionConstraint struct {
-	Required version.Constraints
-
+	Required  version.Constraints
 	DeclRange hcl.Range
 }
 
@@ -71,6 +70,5 @@ func decodeVersionConstraint(attr *hcl.Attribute) (VersionConstraint, hcl.Diagno
 	}
 
 	ret.Required = constraints
-	ret.Raw = constraintStr
 	return ret, diags
 }
