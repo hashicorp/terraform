@@ -1,0 +1,5 @@
+kind: NEW FEATURES
+body: 'terraform test: The `skip_cleanup` attribute and `terraform test cleanup` command are now available in non-experimental builds, allowing you to preserve resources after test runs and clean them up later.'
+time: 2026-12-01T12:50:01.676802+01:00
+custom:
+    Issue: "38164"

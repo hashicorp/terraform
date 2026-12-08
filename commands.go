@@ -317,6 +317,12 @@ func initCommands(
 			}, nil
 		},
 
+		"test cleanup": func() (cli.Command, error) {
+			return &command.TestCleanupCommand{
+				Meta: meta,
+			}, nil
+		},
+
 		"validate": func() (cli.Command, error) {
 			return &command.ValidateCommand{
 				Meta: meta,
@@ -397,7 +403,9 @@ func initCommands(
 
 		"state identities": func() (cli.Command, error) {
 			return &command.StateIdentitiesCommand{
-				Meta: meta,
+				StateMeta: command.StateMeta{
+					Meta: meta,
+				},
 			}, nil
 		},
 
@@ -453,12 +461,6 @@ func initCommands(
 	if meta.AllowExperimentalFeatures {
 		Commands["cloud"] = func() (cli.Command, error) {
 			return &command.CloudCommand{
-				Meta: meta,
-			}, nil
-		}
-
-		Commands["test cleanup"] = func() (cli.Command, error) {
-			return &command.TestCleanupCommand{
 				Meta: meta,
 			}, nil
 		}

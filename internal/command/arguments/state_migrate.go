@@ -48,7 +48,6 @@ func ParseStateMigrate(args []string) (*StateMigrate, tfdiags.Diagnostics) {
 			"Failed to parse command-line flags",
 			err.Error(),
 		))
-		return migrate, diags
 	}
 
 	migrate.Upgrade = upgrade
