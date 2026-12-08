@@ -390,7 +390,6 @@ func TestMain_helpTextOnArgError(t *testing.T) {
 		"stacks": "arguments are parsed by the downstream stacks plugin, not the command implementation",
 
 		// Known bugs to fix later
-		"state migrate":      "see https://github.com/hashicorp/terraform/pull/39602 ; needed for this test to not panic",
 		"metadata functions": "see https://github.com/hashicorp/terraform/pull/39541 ; needed for lack of -json to not impact this test",
 
 		// Print short help prompts and return 1, instead of returning cli.RunResultHelp and rendering full help text
