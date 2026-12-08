@@ -829,9 +829,9 @@ func (d *evaluationData) GetRunBlock(addr addrs.Run, rng tfdiags.SourceRange) (c
 	return ret, diags
 }
 
-// GetSourceAttr implements lang.Data.
-func (d *evaluationData) GetSourceAttr(addr addrs.SourceAttr, rng tfdiags.SourceRange) (cty.Value, tfdiags.Diagnostics) {
-	return d.current.GetSourceAttr(addr, rng)
+// GetCtxAttr implements lang.Data.
+func (d *evaluationData) GetCtxAttr(addr addrs.CtxAttr, rng tfdiags.SourceRange) (cty.Value, tfdiags.Diagnostics) {
+	return d.current.GetCtxAttr(addr, rng)
 }
 
 // GetTerraformAttr implements lang.Data.

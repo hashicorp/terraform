@@ -64,7 +64,7 @@ func (d *dataForTests) GetPathAttr(addr addrs.PathAttr, rng tfdiags.SourceRange)
 	return d.PathAttrs[addr.Name], nil
 }
 
-func (d *dataForTests) GetSourceAttr(addr addrs.SourceAttr, rng tfdiags.SourceRange) (cty.Value, tfdiags.Diagnostics) {
+func (d *dataForTests) GetCtxAttr(addr addrs.CtxAttr, rng tfdiags.SourceRange) (cty.Value, tfdiags.Diagnostics) {
 	return cty.DynamicVal, nil
 }
 

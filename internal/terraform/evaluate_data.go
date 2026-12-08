@@ -100,43 +100,34 @@ func (d *evaluationData) GetPathAttr(addr addrs.PathAttr, rng tfdiags.SourceRang
 	}
 }
 
-// GetSourceAttr implements lang.Data.
+// GetCtxAttr implements lang.Data.
 //
 // The root module is always loaded from the working directory, so its source
 // is reported as ".".
-func (d *evaluationData) GetSourceAttr(addr addrs.SourceAttr, rng tfdiags.SourceRange) (cty.Value, tfdiags.Diagnostics) {
+func (d *evaluationData) GetCtxAttr(addr addrs.CtxAttr, rng tfdiags.SourceRange) (cty.Value, tfdiags.Diagnostics) {
 	var diags tfdiags.Diagnostics
 	switch addr.Name {
 
-	case "module":
+	case "source":
 		moduleConfig := d.Evaluator.Config.Descendant(d.Module)
 		if moduleConfig == nil {
 			// should never happen, since we can't be evaluating in a module
 			// that wasn't mentioned in configuration.
-			panic(fmt.Sprintf("source.module read from module %s, which has no configuration", d.Module))
+			panic(fmt.Sprintf("ctx.source read from module %s, which has no configuration", d.Module))
 		}
 		if moduleConfig.Parent == nil {
 			return cty.StringVal("."), diags
 		}
 		return cty.StringVal(moduleConfig.SourceAddrRaw), diags
 
-	case "ref":
-		moduleConfig := d.Evaluator.Config.Descendant(d.Module)
-		if moduleConfig == nil {
-			// should never happen, since we can't be evaluating in a module
-			// that wasn't mentioned in configuration.
-			panic(fmt.Sprintf("source.ref read from module %s, which has no configuration", d.Module))
-		}
-		return cty.StringVal(moduleSourceRef(moduleConfig)), diags
-
 	case "version":
 		moduleConfig := d.Evaluator.Config.Descendant(d.Module)
 		if moduleConfig == nil {
 			// should never happen, since we can't be evaluating in a module
 			// that wasn't mentioned in configuration.
-			panic(fmt.Sprintf("source.version read from module %s, which has no configuration", d.Module))
+			panic(fmt.Sprintf("ctx.version read from module %s, which has no configuration", d.Module))
 		}
-		return cty.StringVal(moduleSourceVersion(moduleConfig)), diags
+		return cty.StringVal(moduleSourceRef(moduleConfig)), diags
 
 	default:
 		suggestion := didyoumean.NameSuggestion(addr.Name, []string{"module", "ref", "version"})
@@ -145,8 +136,8 @@ func (d *evaluationData) GetSourceAttr(addr addrs.SourceAttr, rng tfdiags.Source
 		}
 		diags = diags.Append(&hcl.Diagnostic{
 			Severity: hcl.DiagError,
-			Summary:  `Invalid "source" attribute`,
-			Detail:   fmt.Sprintf(`The "source" object does not have an attribute named %q.%s`, addr.Name, suggestion),
+			Summary:  `Invalid "ctx" attribute`,
+			Detail:   fmt.Sprintf(`The "ctx" object does not have an attribute named %q.%s`, addr.Name, suggestion),
 			Subject:  rng.ToHCL().Ptr(),
 		})
 		return cty.DynamicVal, diags
@@ -167,19 +158,6 @@ func moduleSourceRef(cfg *configs.Config) string {
 	if len(cfg.VersionConstraint.Required) != 0 {
 		// A registry module whose version hasn't been selected yet.
 		return ""
-	}
-	return moduleSourceQueryRef(cfg.SourceAddrRaw)
-}
-
-// moduleSourceVersion returns the raw version string given for the module if
-// there is one, otherwise the "ref" given in its source address. It returns an
-// empty string if neither is provided.
-func moduleSourceVersion(cfg *configs.Config) string {
-	if cfg.Parent == nil {
-		return ""
-	}
-	if cfg.VersionConstraint.Raw != "" {
-		return cfg.VersionConstraint.Raw
 	}
 	return moduleSourceQueryRef(cfg.SourceAddrRaw)
 }

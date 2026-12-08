@@ -100,7 +100,7 @@ func TestEvaluatorGetPathAttr(t *testing.T) {
 	})
 }
 
-func TestEvaluatorGetSourceAttr(t *testing.T) {
+func TestEvaluatorGetCtxAttr(t *testing.T) {
 	constraint, err := version.NewConstraint("~> 6.0")
 	if err != nil {
 		t.Fatal(err)
@@ -112,7 +112,7 @@ func TestEvaluatorGetSourceAttr(t *testing.T) {
 			Version:       v,
 		}
 		if c != nil {
-			cfg.VersionConstraint = configs.VersionConstraint{Required: c, Raw: c.String()}
+			cfg.VersionConstraint = configs.VersionConstraint{Required: c}
 		}
 		return cfg
 	}
@@ -152,7 +152,7 @@ func TestEvaluatorGetSourceAttr(t *testing.T) {
 			}
 			data := &evaluationData{Evaluator: evaluator, Module: addrs.Module{"child"}}
 			for attr, want := range map[string]string{"module": test.module, "ref": test.ref, "version": test.version} {
-				got, diags := data.GetSourceAttr(addrs.SourceAttr{Name: attr}, tfdiags.SourceRange{})
+				got, diags := data.GetCtxAttr(addrs.CtxAttr{Name: attr}, tfdiags.SourceRange{})
 				if len(diags) != 0 {
 					t.Fatalf("unexpected diagnostics %s", spew.Sdump(diags))
 				}
@@ -171,7 +171,7 @@ func TestEvaluatorGetSourceAttr(t *testing.T) {
 		}
 		data := &evaluationData{Evaluator: evaluator, Module: addrs.RootModule}
 		for attr, want := range map[string]string{"module": ".", "ref": "", "version": ""} {
-			got, diags := data.GetSourceAttr(addrs.SourceAttr{Name: attr}, tfdiags.SourceRange{})
+			got, diags := data.GetCtxAttr(addrs.CtxAttr{Name: attr}, tfdiags.SourceRange{})
 			if len(diags) != 0 {
 				t.Fatalf("unexpected diagnostics %s", spew.Sdump(diags))
 			}
@@ -184,7 +184,7 @@ func TestEvaluatorGetSourceAttr(t *testing.T) {
 	t.Run("invalid", func(t *testing.T) {
 		evaluator := &Evaluator{Config: &configs.Config{Module: &configs.Module{}}}
 		data := &evaluationData{Evaluator: evaluator, Module: addrs.RootModule}
-		_, diags := data.GetSourceAttr(addrs.SourceAttr{Name: "modul"}, tfdiags.SourceRange{})
+		_, diags := data.GetCtxAttr(addrs.CtxAttr{Name: "modul"}, tfdiags.SourceRange{})
 		if !diags.HasErrors() {
 			t.Fatal("expected error")
 		}
@@ -1124,7 +1124,7 @@ func (d *fakeEvaluationData) GetRunBlock(addr addrs.Run, rng tfdiags.SourceRange
 }
 
 // GetTerraformAttr implements lang.Data.
-func (d *fakeEvaluationData) GetSourceAttr(addr addrs.SourceAttr, rng tfdiags.SourceRange) (cty.Value, tfdiags.Diagnostics) {
+func (d *fakeEvaluationData) GetCtxAttr(addr addrs.CtxAttr, rng tfdiags.SourceRange) (cty.Value, tfdiags.Diagnostics) {
 	return cty.DynamicVal, nil
 }
 

@@ -19,10 +19,6 @@ import (
 type VersionConstraint struct {
 	Required version.Constraints
 
-	// Raw is the constraint string exactly as written in configuration, or
-	// empty if no constraint was given.
-	Raw string
-
 	DeclRange hcl.Range
 }
 
