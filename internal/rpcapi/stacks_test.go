@@ -631,6 +631,8 @@ func TestStacksPlanStackChanges_withPolicies(t *testing.T) {
 	wantEvents := []aggregatedPolicyEvent{
 		createExpectedComponentInstancePolicyEvaluation(`component.simple_component["comp1"]`),
 		createExpectedComponentInstancePolicyEvaluation(`component.simple_component["comp2"]`),
+		createExpectedEphemeralModuleInstancePolicyEvaluation(`ephemeral_module.simple_ephemeral_module["comp1"]`),
+		createExpectedEphemeralModuleInstancePolicyEvaluation(`ephemeral_module.simple_ephemeral_module["comp2"]`),
 		createExpectedProviderInstancePolicyEvaluation(`provider["registry.terraform.io/hashicorp/testing"].default["comp1"]`),
 		createExpectedProviderInstancePolicyEvaluation(`provider["registry.terraform.io/hashicorp/testing"].default["comp2"]`),
 	}
@@ -640,6 +642,7 @@ func TestStacksPlanStackChanges_withPolicies(t *testing.T) {
 	if diff := cmp.Diff(wantEvents, gotEvents, protocmp.Transform(),
 		// Order of policy evaluation data is not guaranteed
 		protocmp.SortRepeatedFields(&stacks.ComponentInstancePolicyEvaluation{}, "results", "infos", "diagnostics"),
+		protocmp.SortRepeatedFields(&stacks.EphemeralModuleInstancePolicyEvaluation{}, "results", "infos", "diagnostics"),
 		protocmp.SortRepeatedFields(&stacks.ProviderInstancePolicyEvaluation{}, "results", "infos", "diagnostics"),
 	); diff != "" {
 		t.Fatalf("unexpected policy events\n%s", diff)
@@ -877,6 +880,8 @@ func TestStacksApplyStackChanges_withPolicies(t *testing.T) {
 	wantEvents := []aggregatedPolicyEvent{
 		createExpectedComponentInstancePolicyEvaluation(`component.simple_component["comp1"]`),
 		createExpectedComponentInstancePolicyEvaluation(`component.simple_component["comp2"]`),
+		createExpectedEphemeralModuleInstancePolicyEvaluation(`ephemeral_module.simple_ephemeral_module["comp1"]`),
+		createExpectedEphemeralModuleInstancePolicyEvaluation(`ephemeral_module.simple_ephemeral_module["comp2"]`),
 		createExpectedProviderInstancePolicyEvaluation(`provider["registry.terraform.io/hashicorp/testing"].default["comp1"]`),
 		createExpectedProviderInstancePolicyEvaluation(`provider["registry.terraform.io/hashicorp/testing"].default["comp2"]`),
 	}
@@ -886,6 +891,7 @@ func TestStacksApplyStackChanges_withPolicies(t *testing.T) {
 	if diff := cmp.Diff(wantEvents, gotEvents, protocmp.Transform(),
 		// Order of policy evaluation data is not guaranteed
 		protocmp.SortRepeatedFields(&stacks.ComponentInstancePolicyEvaluation{}, "results", "infos", "diagnostics"),
+		protocmp.SortRepeatedFields(&stacks.EphemeralModuleInstancePolicyEvaluation{}, "results", "infos", "diagnostics"),
 		protocmp.SortRepeatedFields(&stacks.ProviderInstancePolicyEvaluation{}, "results", "infos", "diagnostics"),
 	); diff != "" {
 		t.Fatalf("unexpected policy events\n%s", diff)
@@ -2752,6 +2758,54 @@ func createExpectedComponentInstancePolicyEvaluation(componentInstanceAddr strin
 	}
 }
 
+func createExpectedEphemeralModuleInstancePolicyEvaluation(ephemeralModuleInstanceAddr string) aggregatedPolicyEvent {
+	expectedPolicyMetadata := &stacks.PolicyMetaData{
+		PolicyName:       "policy_name",
+		PolicySetName:    "some_policy_set",
+		EnforcementLevel: "mandatory",
+		FileName:         "policy_file.tfpolicy.hcl",
+	}
+
+	return aggregatedPolicyEvent{
+		Addr: ephemeralModuleInstanceAddr,
+		PolicyEvalautionProto: &stacks.EphemeralModuleInstancePolicyEvaluation{
+			Addr: &stacks.EphemeralModuleInstanceInStackAddr{
+				EphemeralModuleAddr:         "ephemeral_module.simple_ephemeral_module",
+				EphemeralModuleInstanceAddr: ephemeralModuleInstanceAddr,
+			},
+			Results: []*stacks.PolicyResult{
+				{
+					TargetAddress:  "module.child",
+					PolicyMetadata: expectedPolicyMetadata,
+					Result:         stacks.EvaluateResult_DENY_EVALUATE_RESULT,
+				},
+			},
+			Diagnostics: []*stacks.PolicyDiagnostic{
+				{
+					TargetAddress:  "module.child",
+					PolicyMetadata: &stacks.PolicyMetaData{},
+					Result:         stacks.EvaluateResult_DENY_EVALUATE_RESULT,
+					Diagnostic: &terraform1.Diagnostic{
+						Severity: terraform1.Diagnostic_ERROR,
+						Summary:  "Child module policy violation",
+						Detail:   "module.child violates policy",
+						Subject: &terraform1.SourceRange{
+							SourceAddr: "git::https://example.com/multiple-components.git//ephemeral/main.tf",
+							Start:      &terraform1.SourcePos{Byte: 124, Line: 10, Column: 1},
+							End:        &terraform1.SourcePos{Byte: 138, Line: 10, Column: 15},
+						},
+						Context: &terraform1.SourceRange{
+							SourceAddr: "git::https://example.com/multiple-components.git//ephemeral/main.tf",
+							Start:      &terraform1.SourcePos{Byte: 124, Line: 10, Column: 1},
+							End:        &terraform1.SourcePos{Byte: 138, Line: 10, Column: 15},
+						},
+					},
+				},
+			},
+		},
+	}
+}
+
 func createExpectedProviderInstancePolicyEvaluation(providerInstanceAddr string) aggregatedPolicyEvent {
 	expectedPolicyMetadata := &stacks.PolicyMetaData{
 		PolicyName:       "policy_name",
@@ -2842,6 +2896,11 @@ func collectPolicyEventsFromPlan(t *testing.T, planEvents grpc.ServerStreamingCl
 				Addr:                  evt.ComponentInstancePolicyEvaluation.GetAddr().GetComponentInstanceAddr(),
 				PolicyEvalautionProto: evt.ComponentInstancePolicyEvaluation,
 			})
+		case *stacks.PlanStackChanges_Event_EphemeralModuleInstancePolicyEvaluation:
+			gotEvents = append(gotEvents, aggregatedPolicyEvent{
+				Addr:                  evt.EphemeralModuleInstancePolicyEvaluation.GetAddr().GetEphemeralModuleInstanceAddr(),
+				PolicyEvalautionProto: evt.EphemeralModuleInstancePolicyEvaluation,
+			})
 		case *stacks.PlanStackChanges_Event_ProviderInstancePolicyEvaluation:
 			gotEvents = append(gotEvents, aggregatedPolicyEvent{
 				Addr:                  evt.ProviderInstancePolicyEvaluation.GetAddr().GetProviderInstanceAddr(),
@@ -2886,6 +2945,11 @@ func collectPolicyEventsFromApply(t *testing.T, applyEvents grpc.ServerStreaming
 			gotEvents = append(gotEvents, aggregatedPolicyEvent{
 				Addr:                  evt.ComponentInstancePolicyEvaluation.GetAddr().GetComponentInstanceAddr(),
 				PolicyEvalautionProto: evt.ComponentInstancePolicyEvaluation,
+			})
+		case *stacks.ApplyStackChanges_Event_EphemeralModuleInstancePolicyEvaluation:
+			gotEvents = append(gotEvents, aggregatedPolicyEvent{
+				Addr:                  evt.EphemeralModuleInstancePolicyEvaluation.GetAddr().GetEphemeralModuleInstanceAddr(),
+				PolicyEvalautionProto: evt.EphemeralModuleInstancePolicyEvaluation,
 			})
 		case *stacks.ApplyStackChanges_Event_ProviderInstancePolicyEvaluation:
 			gotEvents = append(gotEvents, aggregatedPolicyEvent{

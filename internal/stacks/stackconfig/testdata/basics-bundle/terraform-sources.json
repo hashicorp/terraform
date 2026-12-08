@@ -30,6 +30,16 @@
             "source": "git::https://example.com/builtin.git",
             "local": "builtin",
             "meta": {}
+        },
+        {
+            "source": "git::https://example.com/ephemeral-module.git",
+            "local": "ephemeral-module",
+            "meta": {}
+        },
+        {
+            "source": "git::https://example.com/ephemeral-module-errored.git",
+            "local": "ephemeral-module-errored",
+            "meta": {}
         }
     ],
     "registry": [

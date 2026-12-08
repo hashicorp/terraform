@@ -48,6 +48,7 @@ type Stack struct {
 	stackCalls         map[stackaddrs.StackCall]*StackCall
 	outputValues       map[stackaddrs.OutputValue]*OutputValue
 	components         map[stackaddrs.Component]*Component
+	ephemeralModules   map[stackaddrs.EphemeralModule]*EphemeralModule
 	providers          map[stackaddrs.ProviderConfigRef]*Provider
 	removedInitialised bool
 }
@@ -335,6 +336,33 @@ func (s *Stack) KnownComponentInstances(component stackaddrs.Component, phase Ev
 	}
 }
 
+func (s *Stack) EphemeralModules() map[stackaddrs.EphemeralModule]*EphemeralModule {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	// We intentionally save a non-nil map below even if it's empty so that
+	// we can unambiguously recognize whether we've loaded this or not.
+	if s.ephemeralModules != nil {
+		return s.ephemeralModules
+	}
+
+	decls := s.config.config.Stack
+	ret := make(map[stackaddrs.EphemeralModule]*EphemeralModule, len(decls.EphemeralModules))
+	for _, c := range decls.EphemeralModules {
+		absAddr := stackaddrs.AbsEphemeralModule{
+			Stack: s.addr,
+			Item:  stackaddrs.EphemeralModule{Name: c.Name},
+		}
+		ret[absAddr.Item] = newEphemeralModule(s.main, absAddr, s, s.config.EphemeralModule(absAddr.Item))
+	}
+	s.ephemeralModules = ret
+	return ret
+}
+
+func (s *Stack) EphemeralModule(addr stackaddrs.EphemeralModule) *EphemeralModule {
+	return s.EphemeralModules()[addr]
+}
+
 func (s *Stack) ProviderByLocalAddr(localAddr stackaddrs.ProviderConfigRef) *Provider {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -519,6 +547,18 @@ func (s *Stack) resolveExpressionReference(
 				Severity: hcl.DiagError,
 				Summary:  "Reference to undeclared component",
 				Detail:   fmt.Sprintf("There is no component %q block declared in this stack.", addr.Name),
+				Subject:  ref.SourceRange.ToHCL().Ptr(),
+			})
+			return nil, diags
+		}
+		return ret, diags
+	case stackaddrs.EphemeralModule:
+		ret := s.EphemeralModule(addr)
+		if ret == nil {
+			diags = diags.Append(&hcl.Diagnostic{
+				Severity: hcl.DiagError,
+				Summary:  "Reference to undeclared ephemeral module",
+				Detail:   fmt.Sprintf("There is no ephemeral module %q block declared in this stack.", addr.Name),
 				Subject:  ref.SourceRange.ToHCL().Ptr(),
 			})
 			return nil, diags

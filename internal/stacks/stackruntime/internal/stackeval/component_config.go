@@ -256,7 +256,7 @@ func (c *ComponentConfig) CheckInputVariableValues(ctx context.Context, phase Ev
 	varDecls := c.RootModuleVariableDecls(ctx)
 
 	// We don't care about the returned value, only that it has no errors.
-	_, diags := EvalComponentInputVariables(ctx, varDecls, wantTy, defs, c.config, phase, c)
+	_, diags := EvalComponentInputVariables(ctx, varDecls, wantTy, defs, c.config.Inputs, c.config.DeclRange, phase, c)
 	return diags
 }
 
@@ -392,8 +392,16 @@ func (c *ComponentConfig) checkValid(ctx context.Context, phase EvalPhase) tfdia
 		}()
 
 		diags = diags.Append(tfCtx.Validate(moduleTree, &terraform.ValidateOpts{
-			ExternalProviders:          providerClients,
-			AllowRootEphemeralOutputs:  false, // TODO(issues/37822): Enable this.
+			ExternalProviders: providerClients,
+
+			// Components can't produce ephemeral outputs as their ordering during destroy would create a cycle with any
+			// components referencing the ephemeral output (or indirectly referencing it, for example, via a provider). Ephemeral
+			// values can't be stored in plan/state (thus it must be computed on every run) and the order of components is reversed
+			// during destroy.
+			//
+			// The only way to produce ephemeral data in stacks is with the ephemeral_module block as the results are never stored in
+			// plan/state and they cannot contain managed resources (as they can't be destroyed).
+			AllowRootEphemeralOutputs:  false,
 			AllowRootDeprecatedOutputs: false, // Stacks does not yet support deprecated values.
 		}))
 		return diags, nil

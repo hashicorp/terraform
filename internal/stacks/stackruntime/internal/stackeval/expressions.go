@@ -18,7 +18,6 @@ import (
 	"github.com/hashicorp/terraform/internal/lang"
 	"github.com/hashicorp/terraform/internal/lang/marks"
 	"github.com/hashicorp/terraform/internal/stacks/stackaddrs"
-	"github.com/hashicorp/terraform/internal/stacks/stackconfig"
 	"github.com/hashicorp/terraform/internal/stacks/stackconfig/stackconfigtypes"
 	"github.com/hashicorp/terraform/internal/stacks/stackconfig/typeexpr"
 	"github.com/hashicorp/terraform/internal/tfdiags"
@@ -125,6 +124,7 @@ func evalContextForTraversals(ctx context.Context, traversals []hcl.Traversal, p
 	varVals := make(map[string]cty.Value)
 	localVals := make(map[string]cty.Value)
 	componentVals := make(map[string]cty.Value)
+	ephemeralModuleVals := make(map[string]cty.Value)
 	stackVals := make(map[string]cty.Value)
 	providerVals := make(map[string]map[string]cty.Value)
 	eachVals := make(map[string]cty.Value)
@@ -142,6 +142,8 @@ func evalContextForTraversals(ctx context.Context, traversals []hcl.Traversal, p
 			localVals[addr.Name] = val
 		case stackaddrs.Component:
 			componentVals[addr.Name] = val
+		case stackaddrs.EphemeralModule:
+			ephemeralModuleVals[addr.Name] = val
 		case stackaddrs.StackCall:
 			stackVals[addr.Name] = val
 		case stackaddrs.ProviderConfigRef:
@@ -201,11 +203,12 @@ func evalContextForTraversals(ctx context.Context, traversals []hcl.Traversal, p
 	}
 	hclCtx := &hcl.EvalContext{
 		Variables: map[string]cty.Value{
-			"var":       cty.ObjectVal(varVals),
-			"local":     cty.ObjectVal(localVals),
-			"component": cty.ObjectVal(componentVals),
-			"stack":     cty.ObjectVal(stackVals),
-			"provider":  cty.ObjectVal(providerValVals),
+			"var":              cty.ObjectVal(varVals),
+			"local":            cty.ObjectVal(localVals),
+			"component":        cty.ObjectVal(componentVals),
+			"ephemeral_module": cty.ObjectVal(ephemeralModuleVals),
+			"stack":            cty.ObjectVal(stackVals),
+			"provider":         cty.ObjectVal(providerValVals),
 		},
 		Functions: fakeScope.Functions(),
 	}
@@ -228,12 +231,12 @@ func evalContextForTraversals(ctx context.Context, traversals []hcl.Traversal, p
 	return hclCtx, diags
 }
 
-func EvalComponentInputVariables(ctx context.Context, decls map[string]*configs.Variable, wantTy cty.Type, defs *typeexpr.Defaults, decl *stackconfig.Component, phase EvalPhase, scope ExpressionScope) (cty.Value, tfdiags.Diagnostics) {
+func EvalComponentInputVariables(ctx context.Context, decls map[string]*configs.Variable, wantTy cty.Type, defs *typeexpr.Defaults, inputExpr hcl.Expression, declRng tfdiags.SourceRange, phase EvalPhase, scope ExpressionScope) (cty.Value, tfdiags.Diagnostics) {
 	var diags tfdiags.Diagnostics
 
 	v := cty.EmptyObjectVal
-	expr := decl.Inputs
-	rng := decl.DeclRange
+	expr := inputExpr
+	rng := declRng
 	var hclCtx *hcl.EvalContext
 	if expr != nil {
 		result, moreDiags := EvalExprAndEvalContext(ctx, expr, phase, scope)
@@ -311,10 +314,25 @@ func EvalComponentInputVariables(ctx context.Context, decls map[string]*configs.
 		})
 	}
 
+	var marksToAdd []cty.PathValueMarks
 	if v.IsKnown() && !v.IsNull() {
 		var markDiags tfdiags.Diagnostics
 		for varName, varDecl := range decls {
 			varVal := v.GetAttr(varName)
+
+			var varMarks []any
+			if varDecl.Ephemeral {
+				varMarks = append(varMarks, marks.Ephemeral)
+			}
+			if varDecl.Sensitive {
+				varMarks = append(varMarks, marks.Sensitive)
+			}
+			if len(varMarks) > 0 {
+				marksToAdd = append(marksToAdd, cty.PathValueMarks{
+					Path:  cty.GetAttrPath(varName),
+					Marks: cty.NewValueMarks(varMarks...),
+				})
+			}
 
 			if !varDecl.Ephemeral {
 				// If the variable isn't declared as being ephemeral then we
@@ -361,6 +379,8 @@ func EvalComponentInputVariables(ctx context.Context, decls map[string]*configs.
 			// the type constraint so that we can do type checking downstream.
 			return cty.UnknownVal(v.Type()), diags
 		}
+
+		v = v.MarkWithPaths(marksToAdd)
 	}
 
 	return v, diags
