@@ -118,25 +118,25 @@ func TestEvaluatorGetCtxAttr(t *testing.T) {
 	}
 
 	tests := map[string]struct {
-		child                *configs.Config
-		module, ref, version string
+		child           *configs.Config
+		source, version string
 	}{
 		"git ref": {
 			newChild("git::https://example.com/mod.git?ref=v1.0.0", nil, nil),
-			"git::https://example.com/mod.git?ref=v1.0.0", "v1.0.0", "v1.0.0",
+			"git::https://example.com/mod.git?ref=v1.0.0", "v1.0.0",
 		},
 		"git without ref": {
 			newChild("git::https://example.com/mod.git", nil, nil),
-			"git::https://example.com/mod.git", "", "",
+			"git::https://example.com/mod.git", "",
 		},
-		"local": {newChild("./child", nil, nil), "./child", "", ""},
+		"local": {newChild("./child", nil, nil), "./child", ""},
 		"registry selected version": {
 			newChild("terraform-aws-modules/vpc/aws", version.Must(version.NewVersion("6.0.1")), constraint),
-			"terraform-aws-modules/vpc/aws", "6.0.1", "~> 6.0",
+			"terraform-aws-modules/vpc/aws", "6.0.1",
 		},
 		"registry unresolved constraint": {
 			newChild("terraform-aws-modules/vpc/aws", nil, constraint),
-			"terraform-aws-modules/vpc/aws", "", "~> 6.0",
+			"terraform-aws-modules/vpc/aws", "",
 		},
 	}
 	for name, test := range tests {
@@ -151,7 +151,7 @@ func TestEvaluatorGetCtxAttr(t *testing.T) {
 				NamedValues: namedvals.NewState(),
 			}
 			data := &evaluationData{Evaluator: evaluator, Module: addrs.Module{"child"}}
-			for attr, want := range map[string]string{"module": test.module, "ref": test.ref, "version": test.version} {
+			for attr, want := range map[string]string{"source": test.source, "version": test.version} {
 				got, diags := data.GetCtxAttr(addrs.CtxAttr{Name: attr}, tfdiags.SourceRange{})
 				if len(diags) != 0 {
 					t.Fatalf("unexpected diagnostics %s", spew.Sdump(diags))
