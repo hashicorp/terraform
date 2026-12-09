@@ -1,6 +1,6 @@
 module github.com/hashicorp/terraform/internal/backend/remote-state/consul
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/hashicorp/consul/api v1.32.1
