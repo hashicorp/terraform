@@ -170,7 +170,7 @@ func TestEvaluatorGetCtxAttr(t *testing.T) {
 			NamedValues: namedvals.NewState(),
 		}
 		data := &evaluationData{Evaluator: evaluator, Module: addrs.RootModule}
-		for attr, want := range map[string]string{"module": ".", "ref": "", "version": ""} {
+		for attr, want := range map[string]string{"source": ".", "version": ""} {
 			got, diags := data.GetCtxAttr(addrs.CtxAttr{Name: attr}, tfdiags.SourceRange{})
 			if len(diags) != 0 {
 				t.Fatalf("unexpected diagnostics %s", spew.Sdump(diags))
