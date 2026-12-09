@@ -75,6 +75,8 @@ func initTelemetryForTest(t *testing.T, providerOptions ...sdktrace.TracerProvid
 // If the predicate returns false for all spans then this function will fail
 // the test using the given [testing.T].
 func findTestTelemetrySpan(t *testing.T, exp *tracetest.InMemoryExporter, predicate func(tracetest.SpanStub) bool) tracetest.SpanStub {
+	t.Helper()
+
 	for _, span := range exp.GetSpans() {
 		if predicate(span) {
 			return span
@@ -92,6 +94,8 @@ func findTestTelemetrySpan(t *testing.T, exp *tracetest.InMemoryExporter, predic
 // expecting to find exactly one matching span then [findTestTelemetrySpan]
 // (singular) might be more convenient.
 func findTestTelemetrySpans(t *testing.T, exp *tracetest.InMemoryExporter, predicate func(tracetest.SpanStub) bool) tracetest.SpanStubs {
+	t.Helper()
+
 	var ret tracetest.SpanStubs
 	for _, span := range exp.GetSpans() {
 		if predicate(span) {
