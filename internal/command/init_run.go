@@ -317,8 +317,7 @@ func (c *InitCommand) run(initArgs *arguments.Init, view views.Init) int {
 	}
 
 	// Proceed with downloading providers
-	var previousLocksWithPSSOverride *depsfile.Locks
-	previousLocksWithPSSOverride = previousLocks.DeepCopy()
+	previousLocksWithPSSOverride := previousLocks.DeepCopy()
 	if rootModEarly.StateStore != nil {
 		// If a provider is used for state storage, the lock returned from getProvidersFromPSSConfig
 		// is the only guaranteed source of that lock. We need to ensure its presence to influence
