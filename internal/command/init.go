@@ -561,6 +561,108 @@ func (c *InitCommand) getProvidersFromPSSConfig(ctx context.Context, rootModEarl
 	return true, lock, trust, stateStoreProviderAuthResult, diags
 }
 
+// getStateStoreProvider attempts to download the provider used for state storage, if not already
+// downloaded, and returns a lock describing the version of the provider that'll be used to
+// initialize the backend later.
+//
+// If a provider is downloaded for the first time then trust in the provider needs to be confirmed
+// before it's used. This will either be achieved by interactive prompting or by the user supplying
+// an additional, trusted lock file via the -state-provider-lock-file flag.
+func (c *InitCommand) getStateStoreProvider(ctx context.Context, rootModEarly *configs.Module, previousLocks *depsfile.Locks, initArgs *arguments.Init, view views.Init) (*depsfile.Locks, tfdiags.Diagnostics) {
+	if rootModEarly.StateStore == nil {
+		panic("getStateStoreProvider; called with nil state store configuration")
+	}
+
+	var pssLock *depsfile.Locks // May end up containing 0 or 1 lock
+	var diags tfdiags.Diagnostics
+
+	// We combine existing locks with any locks supplied via -state-provider-lock-file to determine the final set of locks
+	// affecting the download of the state store provider.
+	locksAffectingDownload := previousLocks.DeepCopy()
+	if initArgs.StateStoreProviderLockFile != "" {
+		stateStoreLocks, lockDiags := c.readLockedDependenciesFromPath(initArgs.StateStoreProviderLockFile)
+		if lockDiags.HasErrors() {
+			diags = diags.Append(tfdiags.Sourceless(
+				tfdiags.Error,
+				"Failed to load the -state-provider-lock-file lock file",
+				fmt.Sprintf("Terraform experienced an error loading the file at %q: %s", initArgs.StateStoreProviderLockFile, lockDiags.Err()),
+			))
+			return nil, diags
+		}
+		diags = diags.Append(lockDiags) // capture any warnings
+
+		lock := stateStoreLocks.Provider(rootModEarly.StateStore.ProviderAddr)
+		if lock == nil {
+			diags = diags.Append(tfdiags.Sourceless(
+				tfdiags.Error,
+				"State store provider not described in dependency lock file supplied via -state-provider-lock-file flag",
+				fmt.Sprintf("Terraform checked the lock file at %q, supplied via the -state-provider-lock-file flag, but could not find the state store provider %q (%s). To get a sufficient lock file create a minimal configuration with the specific provider and version you want to use described in a required_providers block. Then, perform \"terraform init\" manually to create a dependency lock file describing that provider. After checking the lock file's contents you can retry the original command that produced this error by running: \"terraform init -input=false -state-provider-lock-file=<path to the newly-created lock file>\".",
+					initArgs.StateStoreProviderLockFile,
+					rootModEarly.StateStore.ProviderAddr.Type,
+					rootModEarly.StateStore.ProviderAddr.ForDisplay(),
+				),
+			))
+			return nil, diags
+		}
+
+		// Overwrite or add the state store provider lock
+		locksAffectingDownload.SetProvider(
+			lock.Provider(),
+			lock.Version(),
+			lock.VersionConstraints(),
+			lock.PreferredHashes(),
+		)
+	}
+
+	// The init command is not allowed to upgrade the provider used for state storage
+	// We warn that upgrades will not impact the state store provider, and upgrades will only work via `terraform state migrate -upgrade`.
+	var allowUpgrade bool
+	if initArgs.Upgrade {
+		if initArgs.Reconfigure {
+			allowUpgrade = true // user is opting out of migrating state; whatever happens, happens
+		} else {
+			allowUpgrade = false // the installer will only be able to reuse the old version.
+			diags = diags.Append(tfdiags.Sourceless(
+				tfdiags.Warning,
+				"Cannot upgrade the provider used for state storage during \"terraform init -upgrade\"",
+				fmt.Sprintf(`Terraform will not upgrade the %s (%q) provider as part of this operation because it is used for state storage.
+
+Please use \"terraform state migrate -upgrade\" to upgrade the state store provider and navigate migrating your state between the two versions.`,
+					rootModEarly.StateStore.ProviderAddr.Type,
+					rootModEarly.StateStore.ProviderAddr.ForDisplay(),
+				),
+			),
+			)
+		}
+	}
+
+	getPSSProviderOutput, pssLock, trust, stateStoreProviderAuthResult, getPSSProviderDiags := c.getProvidersFromPSSConfig(ctx, rootModEarly, locksAffectingDownload, allowUpgrade, initArgs.PluginPath, initArgs.Lockfile, view)
+	diags = diags.Append(getPSSProviderDiags)
+	if getPSSProviderDiags.HasErrors() {
+		return nil, diags
+	}
+	if getPSSProviderOutput {
+		// If we outputted information, then we need to output a newline
+		// so that our success message is nicely spaced out from prior text.
+		view.Spacer()
+	}
+
+	// The provider needs to be trusted to use it immediately after download. If the provider is not yet trusted we either prompt or raise an error.
+	trustDiags := c.confirmProviderIsTrusted(trust, rootModEarly.StateStore.ProviderAddr, stateStoreProviderAuthResult, pssLock, locksAffectingDownload, initArgs.StateStoreProviderLockFile, c, view)
+	diags = diags.Append(trustDiags)
+	if trustDiags.HasErrors() {
+		return nil, diags
+	}
+
+	// Record how the state store provider is supplied to Terraform
+	rootModEarly.StateStore.ProviderSupplyMode = c.Meta.getProviderSupplyModeForStateStore(rootModEarly)
+	if rootModEarly.StateStore.ProviderSupplyMode == getproviders.Unset {
+		panic("unset provider supply mode for state store")
+	}
+
+	return pssLock, diags
+}
+
 // getProviders determines what providers are required by the config and state
 // and downloads any missing providers that aren't already downloaded and then returns
 // updated dependency lock data. The dependency lock *file* itself isn't updated here.
