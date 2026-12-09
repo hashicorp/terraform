@@ -19,6 +19,7 @@ import (
 	"github.com/hashicorp/terraform/internal/backend"
 	"github.com/hashicorp/terraform/internal/httpclient"
 	"github.com/hashicorp/terraform/internal/states/remote"
+	"google.golang.org/api/iterator"
 	"google.golang.org/api/option"
 	kmspb "google.golang.org/genproto/googleapis/cloud/kms/v1"
 )
@@ -270,6 +271,68 @@ func TestAccBackendWithPrefix(t *testing.T) {
 
 	backend.TestBackendStates(t, be0)
 	backend.TestBackendStateLocks(t, be0, be1)
+}
+
+// TestAccBackend_defaultStateNoWrite checks that opening the "default"
+// workspace writes nothing to the bucket when its state file does not exist
+// yet. Read-only users need this to run "terraform plan -lock=false".
+func TestAccBackend_defaultStateNoWrite(t *testing.T) {
+	t.Parallel()
+	preCheckTestAcc(t)
+	preCheckEnvironmentVariables(t)
+
+	prefix := "test/prefix"
+	config := map[string]interface{}{
+		"bucket": bucketName(t),
+		"prefix": prefix,
+	}
+	be := setupBackend(t, config)
+	defer teardownBackend(t, be, prefix)
+
+	gcsBE := be.(*Backend)
+	ctx := context.Background()
+	bucket := gcsBE.storageClient.Bucket(gcsBE.bucketName)
+
+	listObjects := func() []string {
+		t.Helper()
+		var names []string
+		objs := bucket.Objects(ctx, nil)
+		for {
+			o, err := objs.Next()
+			if err == iterator.Done {
+				break
+			}
+			if err != nil {
+				t.Fatalf("listing objects: %s", err)
+			}
+			names = append(names, o.Name)
+		}
+		return names
+	}
+
+	sm, diags := be.StateMgr(backend.DefaultStateName)
+	if diags.HasErrors() {
+		t.Fatalf("StateMgr(default): %s", diags.Err())
+	}
+	if s := sm.State(); s != nil {
+		t.Fatalf("expected no state for default workspace, got %#v", s)
+	}
+	if names := listObjects(); len(names) != 0 {
+		t.Fatalf("expected no objects to be written, got %v", names)
+	}
+
+	// A named workspace still gets its file written straight away, so it
+	// shows up in the workspace list.
+	if _, diags := be.StateMgr("foo"); diags.HasErrors() {
+		t.Fatalf("StateMgr(foo): %s", diags.Err())
+	}
+	ws, diags := be.Workspaces()
+	if diags.HasErrors() {
+		t.Fatal(diags.Err())
+	}
+	if len(ws) != 2 || ws[0] != backend.DefaultStateName || ws[1] != "foo" {
+		t.Fatalf("unexpected workspaces: %v", ws)
+	}
 }
 
 func TestAccBackendWithCustomerSuppliedEncryption(t *testing.T) {
