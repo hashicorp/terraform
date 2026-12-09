@@ -573,7 +573,7 @@ func (c *InitCommand) getStateStoreProvider(ctx context.Context, rootModEarly *c
 		panic("getStateStoreProvider; called with nil state store configuration")
 	}
 
-	var pssLock *depsfile.Locks // May end up containing 0 or 1 lock
+	var pssLock *depsfile.Locks
 	var diags tfdiags.Diagnostics
 
 	// We combine existing locks with any locks supplied via -state-provider-lock-file to determine the final set of locks

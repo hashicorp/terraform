@@ -165,6 +165,9 @@ func (c *InitCommand) run(initArgs *arguments.Init, view views.Init) int {
 	// If pluggable state storage is configured, attempt to get the provider and its lock.
 	// In this process we may need to confirm trust in the provider prior to it immediately
 	// being used in the backend.
+	//
+	// pssLock will either contain the lock for the state store provider or be nil due to PSS
+	// not being used.
 	var pssLock *depsfile.Locks
 	if rootModEarly.StateStore != nil {
 		var pssLockDiags tfdiags.Diagnostics
