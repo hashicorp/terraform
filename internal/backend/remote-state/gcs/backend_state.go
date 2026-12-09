@@ -93,8 +93,15 @@ func (b *Backend) client(name string) (*remoteClient, error) {
 	}, nil
 }
 
-// StateMgr reads and returns the named state from GCS. If the named state does
-// not yet exist, a new state file is created.
+// StateMgr reads and returns the named state from GCS.
+//
+// If the state file does not exist yet:
+//   - for a named workspace, an empty state file is written now. This is how
+//     "terraform workspace new" creates the workspace in the bucket.
+//   - for the "default" workspace, nothing is written. It is always in the
+//     list anyway, and the file gets written by the first apply. This lets
+//     read-only users run "terraform plan -lock=false". The S3 backend does
+//     the same.
 func (b *Backend) StateMgr(name string) (statemgr.Full, tfdiags.Diagnostics) {
 	var diags tfdiags.Diagnostics
 
@@ -110,8 +117,8 @@ func (b *Backend) StateMgr(name string) (statemgr.Full, tfdiags.Diagnostics) {
 		return nil, diags.Append(err)
 	}
 
-	// If we have no state, we have to create an empty state
-	if v := st.State(); v == nil {
+	// No state file yet: write an empty one, except for "default" (see above).
+	if v := st.State(); v == nil && name != backend.DefaultStateName {
 
 		lockInfo := statemgr.NewLockInfo()
 		lockInfo.Operation = "init"

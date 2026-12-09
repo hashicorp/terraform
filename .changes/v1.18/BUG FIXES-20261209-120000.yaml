@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'backend/gcs: Read-only users can now run `terraform plan -lock=false` on the default workspace before its state file exists. Terraform no longer writes an empty state file for it, like the S3 backend.'
+time: 2026-12-09T12:00:00.000000+01:00
+custom:
+    Issue: "0"
