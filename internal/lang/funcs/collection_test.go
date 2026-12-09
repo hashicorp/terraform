@@ -1047,6 +1047,21 @@ func TestMatchkeys(t *testing.T) {
 			cty.ListValEmpty(cty.String),
 			false,
 		},
+		{ // unknown element in searchset
+			cty.ListVal([]cty.Value{
+				cty.StringVal("a"),
+				cty.StringVal("b"),
+			}),
+			cty.ListVal([]cty.Value{
+				cty.StringVal("ref1"),
+				cty.StringVal("ref2"),
+			}),
+			cty.ListVal([]cty.Value{
+				cty.UnknownVal(cty.String),
+			}),
+			cty.UnknownVal(cty.List(cty.String)).RefineNotNull(),
+			false,
+		},
 		{ // complex values
 			cty.ListVal([]cty.Value{
 				cty.ListVal([]cty.Value{

@@ -380,7 +380,7 @@ var MatchkeysFunc = function.New(&function.Spec{
 			return cty.ListValEmpty(retType.ElementType()), nil
 		}
 
-		if !values.IsWhollyKnown() || !keys.IsWhollyKnown() {
+		if !values.IsWhollyKnown() || !keys.IsWhollyKnown() || !searchset.IsWhollyKnown() {
 			return cty.UnknownVal(retType), nil
 		}
 
@@ -394,7 +394,7 @@ var MatchkeysFunc = function.New(&function.Spec{
 					return cty.NilVal, err
 				}
 				if !eq.IsKnown() {
-					return cty.ListValEmpty(retType.ElementType()), nil
+					return cty.UnknownVal(retType), nil
 				}
 				if eq.True() {
 					v := values.Index(cty.NumberIntVal(int64(i)))
