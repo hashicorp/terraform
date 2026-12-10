@@ -1068,7 +1068,7 @@ func TestMatchkeys(t *testing.T) {
 			}),
 			false,
 		},
-		{ // unknowns
+		{ // unknowns in values and keys
 			cty.ListVal([]cty.Value{
 				cty.StringVal("a"),
 				cty.StringVal("b"),
@@ -1081,6 +1081,37 @@ func TestMatchkeys(t *testing.T) {
 			}),
 			cty.ListVal([]cty.Value{
 				cty.StringVal("ref1"),
+			}),
+			cty.UnknownVal(cty.List(cty.String)).RefineNotNull(),
+			false,
+		},
+		{ // unknown element in searchset
+			cty.ListVal([]cty.Value{
+				cty.StringVal("a"),
+				cty.StringVal("b"),
+			}),
+			cty.ListVal([]cty.Value{
+				cty.StringVal("ref1"),
+				cty.StringVal("ref2"),
+			}),
+			cty.ListVal([]cty.Value{
+				cty.UnknownVal(cty.String),
+			}),
+			cty.UnknownVal(cty.List(cty.String)).RefineNotNull(),
+			false,
+		},
+		{ // known and unknown elements in searchset
+			cty.ListVal([]cty.Value{
+				cty.StringVal("a"),
+				cty.StringVal("b"),
+			}),
+			cty.ListVal([]cty.Value{
+				cty.StringVal("ref1"),
+				cty.StringVal("ref2"),
+			}),
+			cty.ListVal([]cty.Value{
+				cty.StringVal("ref1"),
+				cty.UnknownVal(cty.String),
 			}),
 			cty.UnknownVal(cty.List(cty.String)).RefineNotNull(),
 			false,
