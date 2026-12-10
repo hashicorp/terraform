@@ -41,6 +41,10 @@ type policySubgraph struct {
 	// generation is the policy phase of the walk's objects, which
 	// nodePolicyEval.DynamicExpand starts.
 	generation uint64
+
+	// incr evaluates subjects as the walk plans them, in an incremental
+	// plan walk; nil otherwise.
+	incr *policyIncremental
 }
 
 func newPolicySubgraph() *policySubgraph {
@@ -53,6 +57,10 @@ func newPolicySubgraphForRun(run *policyRunOpts) *policySubgraph {
 	ps := &policySubgraph{run: run}
 	if run.relating() && !run.Apply {
 		ps.configVals = make(map[string]cty.Value)
+	}
+	if run.relating() && run.Incremental {
+		ps.generation = run.Generation
+		ps.incr = newPolicyIncremental(run)
 	}
 	return ps
 }

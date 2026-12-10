@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"sync"
 	"time"
 
 	"github.com/apparentlymart/go-versions/versions"
@@ -191,6 +192,10 @@ type client struct {
 	relationships Relationships
 
 	objectTable
+
+	// inlined are the identifiers whose values were sent inline in a
+	// related resource.
+	inlined sync.Map
 }
 
 func (c *client) RegisterCallbackService(ctx context.Context) (*callback.Server, Diagnostics) {
@@ -276,7 +281,12 @@ func (c *client) Setup(ctx context.Context, req SetupRequest) SetupResponse {
 	}
 
 	c.identifiers.Store(response.GetServerCapabilities().GetGetresourcesIdentifiers())
-	c.relationships = Relationships{Trees: response.GetServerCapabilities().GetRelationships()}
+	caps := response.GetServerCapabilities()
+	c.relationships = Relationships{
+		Trees:             caps.GetRelationships(),
+		Incremental:       caps.GetIncremental(),
+		GetResourcesTypes: caps.GetGetresourcesTypes(),
+	}
 
 	return SetupResponse{
 		serverCapabilities: response.ServerCapabilities,
@@ -337,6 +347,10 @@ func (c *client) EvaluateResource(ctx context.Context, req EvaluationRequest[*pr
 		Metadata:      req.Meta,
 		Identifier:    identifier,
 		Relationships: req.Relationships,
+		Phase:         req.Phase,
+	}
+	if req.Phase != proto.Phase_ALL_PHASE {
+		c.inline(req.Relationships)
 	}
 
 	// Register the callback functions with the callback service, so that they are available
@@ -472,15 +486,8 @@ func normalizeRequest[T any](req EvaluationRequest[T]) EvaluationRequest[T] {
 		priorAttrs.Raw = cty.EmptyObjectVal
 	}
 
-	return EvaluationRequest[T]{
-		Target:        req.Target,
-		Attrs:         attrs,
-		PriorAttrs:    priorAttrs,
-		Object:        req.Object,
-		Meta:          req.Meta,
-		Callbacks:     req.Callbacks,
-		Relationships: req.Relationships,
-	}
+	req.Attrs, req.PriorAttrs = attrs, priorAttrs
+	return req
 }
 
 type policy struct {
@@ -500,4 +507,21 @@ func (s *policy) GRPCClient(_ context.Context, broker *plugin.GRPCBroker, conn *
 		client:           proto.NewPolicyClient(conn),
 		callbackRegistry: callback.NewRegistry(),
 	}, nil
+}
+
+// inline adds the values of each related resource whose identifier crosses
+// the wire for the first time, so the plugin needn't call back for them.
+func (c *client) inline(relations []*proto.Relation) {
+	for _, rel := range relations {
+		for id, rr := range rel.Resources {
+			if _, seen := c.inlined.LoadOrStore(id, true); !seen {
+				if v, ok := c.entries.Load(id); ok {
+					if res := v.(*objectEntry).resource; res != nil {
+						rr.Type, rr.Metadata, rr.Attrs, rr.PriorAttrs = res.Type, res.Metadata, res.Attrs, res.PriorAttrs
+					}
+				}
+			}
+			c.inline(rr.Relationships)
+		}
+	}
 }

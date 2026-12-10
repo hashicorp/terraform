@@ -41,6 +41,14 @@ type policyRunOpts struct {
 	// instance changes, copied before the walk because the apply walk removes
 	// changes from the working changes as it applies them.
 	AppliedChanges []*plans.ResourceInstanceChange
+
+	// Incremental is set in a normal plan if the plugin accepts phases:
+	// subjects are evaluated as the walk plans them, and their relations are
+	// sent as deltas.
+	Incremental bool
+	// Generation is the policy phase of an incremental walk's objects, which
+	// must be known before the walk plans them.
+	Generation uint64
 }
 
 // relating returns true if the walk relates instances.
@@ -85,11 +93,18 @@ func (c *Context) planPolicyRunOpts(config *configs.Config, prevRunState *states
 	if diags.HasErrors() || len(rels.Trees) == 0 {
 		return nil, diags
 	}
-	return &policyRunOpts{
+	run := &policyRunOpts{
 		NormalPlan:    opts.Mode == plans.NormalMode,
 		Schemas:       schemas,
 		Relationships: rels,
-	}, diags
+	}
+	// ponytail: -target plans fall back to the end-of-walk batch, since
+	// untargeted relatives exist only in state.
+	if run.NormalPlan && rels.Incremental && len(opts.Targets) == 0 {
+		run.Incremental = true
+		run.Generation = opts.PolicyClient.NextGeneration()
+	}
+	return run, diags
 }
 
 // applyPolicyRunOpts returns the policy run of the apply walk of a plan, or
@@ -219,36 +234,8 @@ func collectPolicyRelations(ctx EvalContext, ps *policySubgraph) *policyRelation
 		}
 	}
 
-	changed := make(map[string]struct{})
-	for _, change := range changes {
-		if change.Addr.Resource.Resource.Mode != addrs.ManagedResourceMode || change.DeposedKey != states.NotDeposed {
-			continue
-		}
-		changed[change.Addr.String()] = struct{}{}
-	}
-
-	deferred := make(map[string]struct{})
-	// deferredResources are the configuration resources with a deferred
-	// change.
-	deferredResources := make(map[string]struct{})
-	if deferrals := ctx.Deferrals(); deferrals != nil {
-		for _, d := range deferrals.GetDeferredChanges() {
-			addr := d.Change.Addr
-			if addr.Resource.Resource.Mode != addrs.ManagedResourceMode {
-				continue
-			}
-			deferred[addr.String()] = struct{}{}
-			deferredResources[addr.ConfigResource().String()] = struct{}{}
-			key := policyTypeKey{source: d.Change.ProviderAddr.Provider.String(), typ: addr.Resource.Resource.Type}
-			if _, ok := c.keyPaths[key]; !ok {
-				continue
-			}
-			if c.r.deferred[key] == nil {
-				c.r.deferred[key] = make(map[string]string)
-			}
-			c.r.deferred[key][addr.String()] = d.Change.ProviderAddr.String()
-		}
-	}
+	changed := policyChangedSet(changes, "")
+	deferred, deferredResources := c.deferrals("")
 
 	state := ctx.State().Lock()
 	defer ctx.State().Unlock()
@@ -260,10 +247,59 @@ func collectPolicyRelations(ctx EvalContext, ps *policySubgraph) *policyRelation
 	}
 	c.addState(state, changed, deferred)
 	if run.NormalPlan {
-		c.checkExpandedInstances(changed, deferred, deferredResources)
+		c.checkExpandedInstances(changed, deferred, deferredResources, "")
 	}
 	c.r.finish(c.keyPaths)
 	return c.r
+}
+
+// policyChangedSet returns the addresses of the current objects with a
+// change of a managed resource, of the given type unless only is "".
+func policyChangedSet(changes []*plans.ResourceInstanceChange, only string) map[string]struct{} {
+	changed := make(map[string]struct{})
+	for _, change := range changes {
+		if change.Addr.Resource.Resource.Mode != addrs.ManagedResourceMode || change.DeposedKey != states.NotDeposed {
+			continue
+		}
+		if only != "" && change.Addr.Resource.Resource.Type != only {
+			continue
+		}
+		changed[change.Addr.String()] = struct{}{}
+	}
+	return changed
+}
+
+// deferrals records the deferred instances of the relationships' types, of
+// the given type unless only is "", and returns the addresses of the
+// deferred instances and of the configuration resources with a deferred
+// change.
+func (c *policyCollector) deferrals(only string) (deferred, deferredResources map[string]struct{}) {
+	deferred = make(map[string]struct{})
+	deferredResources = make(map[string]struct{})
+	deferrals := c.ctx.Deferrals()
+	if deferrals == nil {
+		return deferred, deferredResources
+	}
+	for _, d := range deferrals.GetDeferredChanges() {
+		addr := d.Change.Addr
+		if addr.Resource.Resource.Mode != addrs.ManagedResourceMode {
+			continue
+		}
+		if only != "" && addr.Resource.Resource.Type != only {
+			continue
+		}
+		deferred[addr.String()] = struct{}{}
+		deferredResources[addr.ConfigResource().String()] = struct{}{}
+		key := policyTypeKey{source: d.Change.ProviderAddr.Provider.String(), typ: addr.Resource.Resource.Type}
+		if _, ok := c.keyPaths[key]; !ok {
+			continue
+		}
+		if c.r.deferred[key] == nil {
+			c.r.deferred[key] = make(map[string]string)
+		}
+		c.r.deferred[key][addr.String()] = d.Change.ProviderAddr.String()
+	}
+	return deferred, deferredResources
 }
 
 // policyKeyPathsByType returns the key paths of each type of the
@@ -479,8 +515,8 @@ func (c *policyCollector) addState(state *states.State, changed, deferred map[st
 // an instance of a configured resource of that type that has neither a
 // change nor a deferral, e.g. because planning it failed, or if a configured
 // resource of that type has instance keys that aren't known and no deferred
-// change.
-func (c *policyCollector) checkExpandedInstances(changed, deferred, deferredResources map[string]struct{}) {
+// change. It checks only the given type unless only is "".
+func (c *policyCollector) checkExpandedInstances(changed, deferred, deferredResources map[string]struct{}, only string) {
 	cfg := c.ctx.Config()
 	exp := c.ctx.InstanceExpander()
 	if cfg == nil || exp == nil {
@@ -491,7 +527,7 @@ func (c *policyCollector) checkExpandedInstances(changed, deferred, deferredReso
 		for _, r := range mc.Module.ManagedResources {
 			provider := mc.Module.ProviderForLocalConfig(r.ProviderConfigAddr())
 			key := policyTypeKey{source: provider.String(), typ: r.Type}
-			if _, ok := c.keyPaths[key]; !ok || c.r.errored[key] {
+			if _, ok := c.keyPaths[key]; !ok || c.r.errored[key] || (only != "" && r.Type != only) {
 				continue
 			}
 			for _, modInst := range known.InstancesForModule(mc.Path, false) {

@@ -24,10 +24,59 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type Phase int32
+
+const (
+	Phase_ALL_PHASE          Phase = 0 // every enforce block
+	Phase_INCREMENTAL_PHASE  Phase = 1 // the blocks that don't call getresources
+	Phase_GETRESOURCES_PHASE Phase = 2 // only the blocks that call getresources
+)
+
+// Enum value maps for Phase.
+var (
+	Phase_name = map[int32]string{
+		0: "ALL_PHASE",
+		1: "INCREMENTAL_PHASE",
+		2: "GETRESOURCES_PHASE",
+	}
+	Phase_value = map[string]int32{
+		"ALL_PHASE":          0,
+		"INCREMENTAL_PHASE":  1,
+		"GETRESOURCES_PHASE": 2,
+	}
+)
+
+func (x Phase) Enum() *Phase {
+	p := new(Phase)
+	*p = x
+	return p
+}
+
+func (x Phase) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Phase) Descriptor() protoreflect.EnumDescriptor {
+	return file_policy_proto_enumTypes[0].Descriptor()
+}
+
+func (Phase) Type() protoreflect.EnumType {
+	return &file_policy_proto_enumTypes[0]
+}
+
+func (x Phase) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Phase.Descriptor instead.
+func (Phase) EnumDescriptor() ([]byte, []int) {
+	return file_policy_proto_rawDescGZIP(), []int{0}
+}
+
 type Completeness int32
 
 const (
-	Completeness_INVALID_COMPLETENESS  Completeness = 0
+	Completeness_OPEN_COMPLETENESS     Completeness = 0 // more resources may follow in a later delta
 	Completeness_COMPLETE_COMPLETENESS Completeness = 1 // every related resource is here
 	Completeness_PLAN_COMPLETENESS     Completeness = 2 // a plan: candidates Core isn't certain of are left out
 	Completeness_DEFERRED_COMPLETENESS Completeness = 3 // instances that could be related are deferred
@@ -37,14 +86,14 @@ const (
 // Enum value maps for Completeness.
 var (
 	Completeness_name = map[int32]string{
-		0: "INVALID_COMPLETENESS",
+		0: "OPEN_COMPLETENESS",
 		1: "COMPLETE_COMPLETENESS",
 		2: "PLAN_COMPLETENESS",
 		3: "DEFERRED_COMPLETENESS",
 		4: "ERROR_COMPLETENESS",
 	}
 	Completeness_value = map[string]int32{
-		"INVALID_COMPLETENESS":  0,
+		"OPEN_COMPLETENESS":     0,
 		"COMPLETE_COMPLETENESS": 1,
 		"PLAN_COMPLETENESS":     2,
 		"DEFERRED_COMPLETENESS": 3,
@@ -63,11 +112,11 @@ func (x Completeness) String() string {
 }
 
 func (Completeness) Descriptor() protoreflect.EnumDescriptor {
-	return file_policy_proto_enumTypes[0].Descriptor()
+	return file_policy_proto_enumTypes[1].Descriptor()
 }
 
 func (Completeness) Type() protoreflect.EnumType {
-	return &file_policy_proto_enumTypes[0]
+	return &file_policy_proto_enumTypes[1]
 }
 
 func (x Completeness) Number() protoreflect.EnumNumber {
@@ -76,7 +125,7 @@ func (x Completeness) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Completeness.Descriptor instead.
 func (Completeness) EnumDescriptor() ([]byte, []int) {
-	return file_policy_proto_rawDescGZIP(), []int{0}
+	return file_policy_proto_rawDescGZIP(), []int{1}
 }
 
 // SetupRequest is the message body for the Setup RPC.
@@ -388,7 +437,11 @@ type PolicyEvaluateResourceRequest struct {
 	// identifier names the subject's object in this policy session.
 	Identifier string `protobuf:"bytes,6,opt,name=identifier,proto3" json:"identifier,omitempty"`
 	// One per Relationship at the top of the subject type's tree, in the tree's order.
+	// With incremental, a later call for the same identifier carries only what's
+	// new: new resources, and a Relation's completeness once it's no longer open.
 	Relationships []*Relation `protobuf:"bytes,7,rep,name=relationships,proto3" json:"relationships,omitempty"`
+	// Which enforce blocks to evaluate.
+	Phase         Phase `protobuf:"varint,8,opt,name=phase,proto3,enum=proto.Phase" json:"phase,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -472,6 +525,13 @@ func (x *PolicyEvaluateResourceRequest) GetRelationships() []*Relation {
 	return nil
 }
 
+func (x *PolicyEvaluateResourceRequest) GetPhase() Phase {
+	if x != nil {
+		return x.Phase
+	}
+	return Phase_ALL_PHASE
+}
+
 // The resources of one relationship, walked from one resource: the subject or
 // a related resource.
 type Relation struct {
@@ -532,7 +592,7 @@ func (x *Relation) GetCompleteness() Completeness {
 	if x != nil {
 		return x.Completeness
 	}
-	return Completeness_INVALID_COMPLETENESS
+	return Completeness_OPEN_COMPLETENESS
 }
 
 func (x *Relation) GetDeferred() []string {
@@ -547,6 +607,12 @@ type RelatedResource struct {
 	// One per Relationship nested under the one that reached it.
 	Relationships []*Relation `protobuf:"bytes,1,rep,name=relationships,proto3" json:"relationships,omitempty"`
 	Operation     Operation   `protobuf:"varint,2,opt,name=operation,proto3,enum=proto.Operation" json:"operation,omitempty"` // CREATE, UPDATE, DELETE or NO_OP
+	// The resource's values, set the first time its identifier crosses the
+	// wire in the session, so the plugin needn't call GetResourcesByIdentifier.
+	Type          string                                          `protobuf:"bytes,3,opt,name=type,proto3" json:"type,omitempty"`
+	Metadata      *PolicyEvaluateResourceRequest_ResourceMetadata `protobuf:"bytes,4,opt,name=metadata,proto3" json:"metadata,omitempty"`
+	Attrs         *ResourceAttributes                             `protobuf:"bytes,5,opt,name=attrs,proto3" json:"attrs,omitempty"`                             // absent for DELETE
+	PriorAttrs    *ResourceAttributes                             `protobuf:"bytes,6,opt,name=prior_attrs,json=priorAttrs,proto3" json:"prior_attrs,omitempty"` // absent for CREATE
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -593,6 +659,34 @@ func (x *RelatedResource) GetOperation() Operation {
 		return x.Operation
 	}
 	return Operation_CREATE
+}
+
+func (x *RelatedResource) GetType() string {
+	if x != nil {
+		return x.Type
+	}
+	return ""
+}
+
+func (x *RelatedResource) GetMetadata() *PolicyEvaluateResourceRequest_ResourceMetadata {
+	if x != nil {
+		return x.Metadata
+	}
+	return nil
+}
+
+func (x *RelatedResource) GetAttrs() *ResourceAttributes {
+	if x != nil {
+		return x.Attrs
+	}
+	return nil
+}
+
+func (x *RelatedResource) GetPriorAttrs() *ResourceAttributes {
+	if x != nil {
+		return x.PriorAttrs
+	}
+	return nil
 }
 
 // PolicyEvaluationDetail contains detailed information about a single policy evaluation
@@ -1271,8 +1365,14 @@ type PolicySetupResponse_ServerCapabilities struct {
 	Relationships []*RelationshipTree `protobuf:"bytes,4,rep,name=relationships,proto3" json:"relationships,omitempty"`
 	// The plugin accepts identifiers in GetResourcesResponse.
 	GetresourcesIdentifiers bool `protobuf:"varint,5,opt,name=getresources_identifiers,json=getresourcesIdentifiers,proto3" json:"getresources_identifiers,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	// The resource types (or type patterns) that have enforce blocks calling
+	// getresources: Core evaluates them with GETRESOURCES_PHASE after the walk.
+	GetresourcesTypes []string `protobuf:"bytes,6,rep,name=getresources_types,json=getresourcesTypes,proto3" json:"getresources_types,omitempty"`
+	// The plugin accepts EvaluateResource phases and relation deltas: several
+	// calls for one identifier, each with the relations new since the last.
+	Incremental   bool `protobuf:"varint,7,opt,name=incremental,proto3" json:"incremental,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PolicySetupResponse_ServerCapabilities) Reset() {
@@ -1322,6 +1422,20 @@ func (x *PolicySetupResponse_ServerCapabilities) GetRelationships() []*Relations
 func (x *PolicySetupResponse_ServerCapabilities) GetGetresourcesIdentifiers() bool {
 	if x != nil {
 		return x.GetresourcesIdentifiers
+	}
+	return false
+}
+
+func (x *PolicySetupResponse_ServerCapabilities) GetGetresourcesTypes() []string {
+	if x != nil {
+		return x.GetresourcesTypes
+	}
+	return nil
+}
+
+func (x *PolicySetupResponse_ServerCapabilities) GetIncremental() bool {
+	if x != nil {
+		return x.Incremental
 	}
 	return false
 }
@@ -1657,16 +1771,18 @@ const file_policy_proto_rawDesc = "" +
 	"\vEntitlement\x12\x12\n" +
 	"\x04host\x18\x01 \x01(\tR\x04host\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\x12\x10\n" +
-	"\x03org\x18\x03 \x01(\tR\x03org\"\xa2\x05\n" +
+	"\x03org\x18\x03 \x01(\tR\x03org\"\xf3\x05\n" +
 	"\x13PolicySetupResponse\x12^\n" +
 	"\x13server_capabilities\x18\x01 \x01(\v2-.proto.PolicySetupResponse.ServerCapabilitiesR\x12serverCapabilities\x123\n" +
 	"\vdiagnostics\x18\x02 \x03(\v2\x11.proto.DiagnosticR\vdiagnostics\x1aC\n" +
 	"\x16TerraformConfiguration\x12)\n" +
-	"\x10required_version\x18\x01 \x01(\tR\x0frequiredVersion\x1a\xf5\x02\n" +
+	"\x10required_version\x18\x01 \x01(\tR\x0frequiredVersion\x1a\xc6\x03\n" +
 	"\x12ServerCapabilities\x12i\n" +
 	"\x0econfigurations\x18\x01 \x03(\v2A.proto.PolicySetupResponse.ServerCapabilities.ConfigurationsEntryR\x0econfigurations\x12=\n" +
 	"\rrelationships\x18\x04 \x03(\v2\x17.proto.RelationshipTreeR\rrelationships\x129\n" +
-	"\x18getresources_identifiers\x18\x05 \x01(\bR\x17getresourcesIdentifiers\x1at\n" +
+	"\x18getresources_identifiers\x18\x05 \x01(\bR\x17getresourcesIdentifiers\x12-\n" +
+	"\x12getresources_types\x18\x06 \x03(\tR\x11getresourcesTypes\x12 \n" +
+	"\vincremental\x18\a \x01(\bR\vincremental\x1at\n" +
 	"\x13ConfigurationsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12G\n" +
 	"\x05value\x18\x02 \x01(\v21.proto.PolicySetupResponse.TerraformConfigurationR\x05value:\x028\x01J\x04\b\x03\x10\x04J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05R\x18relationship_definitionsR\x13relationship_usages\"\x9b\x01\n" +
@@ -1689,7 +1805,7 @@ const file_policy_proto_rawDesc = "" +
 	"\x03Key\x12/\n" +
 	"\bkey_path\x18\x01 \x01(\v2\x14.proto.AttributePathR\akeyPath\x123\n" +
 	"\n" +
-	"value_path\x18\x02 \x01(\v2\x14.proto.AttributePathR\tvaluePath\"\x85\x05\n" +
+	"value_path\x18\x02 \x01(\v2\x14.proto.AttributePathR\tvaluePath\"\xa9\x05\n" +
 	"\x1dPolicyEvaluateResourceRequest\x12#\n" +
 	"\revaluation_id\x18\x01 \x01(\rR\fevaluationId\x12\x1a\n" +
 	"\bresource\x18\x02 \x01(\tR\bresource\x12/\n" +
@@ -1700,7 +1816,8 @@ const file_policy_proto_rawDesc = "" +
 	"\n" +
 	"identifier\x18\x06 \x01(\tR\n" +
 	"identifier\x125\n" +
-	"\rrelationships\x18\a \x03(\v2\x0f.proto.RelationR\rrelationships\x1a\x8b\x02\n" +
+	"\rrelationships\x18\a \x03(\v2\x0f.proto.RelationR\rrelationships\x12\"\n" +
+	"\x05phase\x18\b \x01(\x0e2\f.proto.PhaseR\x05phase\x1a\x8b\x02\n" +
 	"\x10ResourceMetadata\x12#\n" +
 	"\rprovider_type\x18\x01 \x01(\tR\fproviderType\x12.\n" +
 	"\toperation\x18\x02 \x01(\x0e2\x10.proto.OperationR\toperation\x12\x1f\n" +
@@ -1719,10 +1836,15 @@ const file_policy_proto_rawDesc = "" +
 	"\bdeferred\x18\x04 \x03(\tR\bdeferred\x1aT\n" +
 	"\x0eResourcesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12,\n" +
-	"\x05value\x18\x02 \x01(\v2\x16.proto.RelatedResourceR\x05value:\x028\x01\"x\n" +
+	"\x05value\x18\x02 \x01(\v2\x16.proto.RelatedResourceR\x05value:\x028\x01\"\xcc\x02\n" +
 	"\x0fRelatedResource\x125\n" +
 	"\rrelationships\x18\x01 \x03(\v2\x0f.proto.RelationR\rrelationships\x12.\n" +
-	"\toperation\x18\x02 \x01(\x0e2\x10.proto.OperationR\toperation\"\xf7\x02\n" +
+	"\toperation\x18\x02 \x01(\x0e2\x10.proto.OperationR\toperation\x12\x12\n" +
+	"\x04type\x18\x03 \x01(\tR\x04type\x12Q\n" +
+	"\bmetadata\x18\x04 \x01(\v25.proto.PolicyEvaluateResourceRequest.ResourceMetadataR\bmetadata\x12/\n" +
+	"\x05attrs\x18\x05 \x01(\v2\x19.proto.ResourceAttributesR\x05attrs\x12:\n" +
+	"\vprior_attrs\x18\x06 \x01(\v2\x19.proto.ResourceAttributesR\n" +
+	"priorAttrs\"\xf7\x02\n" +
 	"\x16PolicyEvaluationDetail\x12\x18\n" +
 	"\aaddress\x18\x01 \x01(\tR\aaddress\x12-\n" +
 	"\x06result\x18\x02 \x01(\x0e2\x15.proto.EvaluateResultR\x06result\x12\x12\n" +
@@ -1766,9 +1888,13 @@ const file_policy_proto_rawDesc = "" +
 	"\aaddress\x18\x02 \x01(\tR\aaddress\"\x93\x01\n" +
 	"\x1cPolicyEvaluateModuleResponse\x12-\n" +
 	"\x06result\x18\x01 \x01(\x0e2\x15.proto.EvaluateResultR\x06result\x12D\n" +
-	"\x0epolicy_details\x18\x02 \x03(\v2\x1d.proto.PolicyEvaluationDetailR\rpolicyDetails*\x8d\x01\n" +
-	"\fCompleteness\x12\x18\n" +
-	"\x14INVALID_COMPLETENESS\x10\x00\x12\x19\n" +
+	"\x0epolicy_details\x18\x02 \x03(\v2\x1d.proto.PolicyEvaluationDetailR\rpolicyDetails*E\n" +
+	"\x05Phase\x12\r\n" +
+	"\tALL_PHASE\x10\x00\x12\x15\n" +
+	"\x11INCREMENTAL_PHASE\x10\x01\x12\x16\n" +
+	"\x12GETRESOURCES_PHASE\x10\x02*\x8a\x01\n" +
+	"\fCompleteness\x12\x15\n" +
+	"\x11OPEN_COMPLETENESS\x10\x00\x12\x19\n" +
 	"\x15COMPLETE_COMPLETENESS\x10\x01\x12\x15\n" +
 	"\x11PLAN_COMPLETENESS\x10\x02\x12\x19\n" +
 	"\x15DEFERRED_COMPLETENESS\x10\x03\x12\x16\n" +
@@ -1791,99 +1917,104 @@ func file_policy_proto_rawDescGZIP() []byte {
 	return file_policy_proto_rawDescData
 }
 
-var file_policy_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_policy_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
 var file_policy_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
 var file_policy_proto_goTypes = []any{
-	(Completeness)(0),                                  // 0: proto.Completeness
-	(*PolicySetupRequest)(nil),                         // 1: proto.PolicySetupRequest
-	(*PolicySetupResponse)(nil),                        // 2: proto.PolicySetupResponse
-	(*RelationshipTree)(nil),                           // 3: proto.RelationshipTree
-	(*Relationship)(nil),                               // 4: proto.Relationship
-	(*PolicyEvaluateResourceRequest)(nil),              // 5: proto.PolicyEvaluateResourceRequest
-	(*Relation)(nil),                                   // 6: proto.Relation
-	(*RelatedResource)(nil),                            // 7: proto.RelatedResource
-	(*PolicyEvaluationDetail)(nil),                     // 8: proto.PolicyEvaluationDetail
-	(*EnforceBlockResult)(nil),                         // 9: proto.EnforceBlockResult
-	(*PolicyEvaluateResourceResponse)(nil),             // 10: proto.PolicyEvaluateResourceResponse
-	(*PolicyEvaluateProviderRequest)(nil),              // 11: proto.PolicyEvaluateProviderRequest
-	(*PolicyEvaluateProviderResponse)(nil),             // 12: proto.PolicyEvaluateProviderResponse
-	(*PolicyEvaluateModuleRequest)(nil),                // 13: proto.PolicyEvaluateModuleRequest
-	(*PolicyEvaluateModuleResponse)(nil),               // 14: proto.PolicyEvaluateModuleResponse
-	(*PolicySetupRequest_ClientCapabilities)(nil),      // 15: proto.PolicySetupRequest.ClientCapabilities
-	(*PolicySetupRequest_Entitlement)(nil),             // 16: proto.PolicySetupRequest.Entitlement
-	(*PolicySetupResponse_TerraformConfiguration)(nil), // 17: proto.PolicySetupResponse.TerraformConfiguration
-	(*PolicySetupResponse_ServerCapabilities)(nil),     // 18: proto.PolicySetupResponse.ServerCapabilities
-	nil,                        // 19: proto.PolicySetupResponse.ServerCapabilities.ConfigurationsEntry
-	(*Relationship_Match)(nil), // 20: proto.Relationship.Match
-	(*Relationship_Key)(nil),   // 21: proto.Relationship.Key
-	(*PolicyEvaluateResourceRequest_ResourceMetadata)(nil), // 22: proto.PolicyEvaluateResourceRequest.ResourceMetadata
-	nil, // 23: proto.Relation.ResourcesEntry
-	(*PolicyEvaluateProviderRequest_ProviderMetadata)(nil), // 24: proto.PolicyEvaluateProviderRequest.ProviderMetadata
-	(*PolicyEvaluateModuleRequest_ModuleMetadata)(nil),     // 25: proto.PolicyEvaluateModuleRequest.ModuleMetadata
-	(*Diagnostic)(nil),         // 26: proto.Diagnostic
-	(*Range)(nil),              // 27: proto.Range
-	(*ResourceAttributes)(nil), // 28: proto.ResourceAttributes
-	(Operation)(0),             // 29: proto.Operation
-	(EvaluateResult)(0),        // 30: proto.EvaluateResult
-	(*Snippet)(nil),            // 31: proto.Snippet
-	(*AttributePath)(nil),      // 32: proto.AttributePath
+	(Phase)(0),                                         // 0: proto.Phase
+	(Completeness)(0),                                  // 1: proto.Completeness
+	(*PolicySetupRequest)(nil),                         // 2: proto.PolicySetupRequest
+	(*PolicySetupResponse)(nil),                        // 3: proto.PolicySetupResponse
+	(*RelationshipTree)(nil),                           // 4: proto.RelationshipTree
+	(*Relationship)(nil),                               // 5: proto.Relationship
+	(*PolicyEvaluateResourceRequest)(nil),              // 6: proto.PolicyEvaluateResourceRequest
+	(*Relation)(nil),                                   // 7: proto.Relation
+	(*RelatedResource)(nil),                            // 8: proto.RelatedResource
+	(*PolicyEvaluationDetail)(nil),                     // 9: proto.PolicyEvaluationDetail
+	(*EnforceBlockResult)(nil),                         // 10: proto.EnforceBlockResult
+	(*PolicyEvaluateResourceResponse)(nil),             // 11: proto.PolicyEvaluateResourceResponse
+	(*PolicyEvaluateProviderRequest)(nil),              // 12: proto.PolicyEvaluateProviderRequest
+	(*PolicyEvaluateProviderResponse)(nil),             // 13: proto.PolicyEvaluateProviderResponse
+	(*PolicyEvaluateModuleRequest)(nil),                // 14: proto.PolicyEvaluateModuleRequest
+	(*PolicyEvaluateModuleResponse)(nil),               // 15: proto.PolicyEvaluateModuleResponse
+	(*PolicySetupRequest_ClientCapabilities)(nil),      // 16: proto.PolicySetupRequest.ClientCapabilities
+	(*PolicySetupRequest_Entitlement)(nil),             // 17: proto.PolicySetupRequest.Entitlement
+	(*PolicySetupResponse_TerraformConfiguration)(nil), // 18: proto.PolicySetupResponse.TerraformConfiguration
+	(*PolicySetupResponse_ServerCapabilities)(nil),     // 19: proto.PolicySetupResponse.ServerCapabilities
+	nil,                        // 20: proto.PolicySetupResponse.ServerCapabilities.ConfigurationsEntry
+	(*Relationship_Match)(nil), // 21: proto.Relationship.Match
+	(*Relationship_Key)(nil),   // 22: proto.Relationship.Key
+	(*PolicyEvaluateResourceRequest_ResourceMetadata)(nil), // 23: proto.PolicyEvaluateResourceRequest.ResourceMetadata
+	nil, // 24: proto.Relation.ResourcesEntry
+	(*PolicyEvaluateProviderRequest_ProviderMetadata)(nil), // 25: proto.PolicyEvaluateProviderRequest.ProviderMetadata
+	(*PolicyEvaluateModuleRequest_ModuleMetadata)(nil),     // 26: proto.PolicyEvaluateModuleRequest.ModuleMetadata
+	(*Diagnostic)(nil),         // 27: proto.Diagnostic
+	(*Range)(nil),              // 28: proto.Range
+	(*ResourceAttributes)(nil), // 29: proto.ResourceAttributes
+	(Operation)(0),             // 30: proto.Operation
+	(EvaluateResult)(0),        // 31: proto.EvaluateResult
+	(*Snippet)(nil),            // 32: proto.Snippet
+	(*AttributePath)(nil),      // 33: proto.AttributePath
 }
 var file_policy_proto_depIdxs = []int32{
-	15, // 0: proto.PolicySetupRequest.client_capabilities:type_name -> proto.PolicySetupRequest.ClientCapabilities
-	16, // 1: proto.PolicySetupRequest.entitlement:type_name -> proto.PolicySetupRequest.Entitlement
-	18, // 2: proto.PolicySetupResponse.server_capabilities:type_name -> proto.PolicySetupResponse.ServerCapabilities
-	26, // 3: proto.PolicySetupResponse.diagnostics:type_name -> proto.Diagnostic
-	4,  // 4: proto.RelationshipTree.relationships:type_name -> proto.Relationship
-	20, // 5: proto.Relationship.matches:type_name -> proto.Relationship.Match
-	4,  // 6: proto.Relationship.relationships:type_name -> proto.Relationship
-	27, // 7: proto.Relationship.decl_range:type_name -> proto.Range
-	28, // 8: proto.PolicyEvaluateResourceRequest.attrs:type_name -> proto.ResourceAttributes
-	22, // 9: proto.PolicyEvaluateResourceRequest.metadata:type_name -> proto.PolicyEvaluateResourceRequest.ResourceMetadata
-	28, // 10: proto.PolicyEvaluateResourceRequest.prior_attrs:type_name -> proto.ResourceAttributes
-	6,  // 11: proto.PolicyEvaluateResourceRequest.relationships:type_name -> proto.Relation
-	23, // 12: proto.Relation.resources:type_name -> proto.Relation.ResourcesEntry
-	0,  // 13: proto.Relation.completeness:type_name -> proto.Completeness
-	6,  // 14: proto.RelatedResource.relationships:type_name -> proto.Relation
-	29, // 15: proto.RelatedResource.operation:type_name -> proto.Operation
-	30, // 16: proto.PolicyEvaluationDetail.result:type_name -> proto.EvaluateResult
-	27, // 17: proto.PolicyEvaluationDetail.def_range:type_name -> proto.Range
-	9,  // 18: proto.PolicyEvaluationDetail.enforce_results:type_name -> proto.EnforceBlockResult
-	26, // 19: proto.PolicyEvaluationDetail.diagnostics:type_name -> proto.Diagnostic
-	30, // 20: proto.EnforceBlockResult.result:type_name -> proto.EvaluateResult
-	27, // 21: proto.EnforceBlockResult.range:type_name -> proto.Range
-	26, // 22: proto.EnforceBlockResult.diagnostics:type_name -> proto.Diagnostic
-	31, // 23: proto.EnforceBlockResult.snippet:type_name -> proto.Snippet
-	30, // 24: proto.PolicyEvaluateResourceResponse.result:type_name -> proto.EvaluateResult
-	8,  // 25: proto.PolicyEvaluateResourceResponse.policy_details:type_name -> proto.PolicyEvaluationDetail
-	28, // 26: proto.PolicyEvaluateProviderRequest.attrs:type_name -> proto.ResourceAttributes
-	24, // 27: proto.PolicyEvaluateProviderRequest.metadata:type_name -> proto.PolicyEvaluateProviderRequest.ProviderMetadata
-	30, // 28: proto.PolicyEvaluateProviderResponse.result:type_name -> proto.EvaluateResult
-	8,  // 29: proto.PolicyEvaluateProviderResponse.policy_details:type_name -> proto.PolicyEvaluationDetail
-	28, // 30: proto.PolicyEvaluateModuleRequest.attrs:type_name -> proto.ResourceAttributes
-	25, // 31: proto.PolicyEvaluateModuleRequest.metadata:type_name -> proto.PolicyEvaluateModuleRequest.ModuleMetadata
-	30, // 32: proto.PolicyEvaluateModuleResponse.result:type_name -> proto.EvaluateResult
-	8,  // 33: proto.PolicyEvaluateModuleResponse.policy_details:type_name -> proto.PolicyEvaluationDetail
-	19, // 34: proto.PolicySetupResponse.ServerCapabilities.configurations:type_name -> proto.PolicySetupResponse.ServerCapabilities.ConfigurationsEntry
-	3,  // 35: proto.PolicySetupResponse.ServerCapabilities.relationships:type_name -> proto.RelationshipTree
-	17, // 36: proto.PolicySetupResponse.ServerCapabilities.ConfigurationsEntry.value:type_name -> proto.PolicySetupResponse.TerraformConfiguration
-	21, // 37: proto.Relationship.Match.keys:type_name -> proto.Relationship.Key
-	32, // 38: proto.Relationship.Key.key_path:type_name -> proto.AttributePath
-	32, // 39: proto.Relationship.Key.value_path:type_name -> proto.AttributePath
-	29, // 40: proto.PolicyEvaluateResourceRequest.ResourceMetadata.operation:type_name -> proto.Operation
-	7,  // 41: proto.Relation.ResourcesEntry.value:type_name -> proto.RelatedResource
-	1,  // 42: proto.Policy.Setup:input_type -> proto.PolicySetupRequest
-	5,  // 43: proto.Policy.EvaluateResource:input_type -> proto.PolicyEvaluateResourceRequest
-	11, // 44: proto.Policy.EvaluateProvider:input_type -> proto.PolicyEvaluateProviderRequest
-	13, // 45: proto.Policy.EvaluateModule:input_type -> proto.PolicyEvaluateModuleRequest
-	2,  // 46: proto.Policy.Setup:output_type -> proto.PolicySetupResponse
-	10, // 47: proto.Policy.EvaluateResource:output_type -> proto.PolicyEvaluateResourceResponse
-	12, // 48: proto.Policy.EvaluateProvider:output_type -> proto.PolicyEvaluateProviderResponse
-	14, // 49: proto.Policy.EvaluateModule:output_type -> proto.PolicyEvaluateModuleResponse
-	46, // [46:50] is the sub-list for method output_type
-	42, // [42:46] is the sub-list for method input_type
-	42, // [42:42] is the sub-list for extension type_name
-	42, // [42:42] is the sub-list for extension extendee
-	0,  // [0:42] is the sub-list for field type_name
+	16, // 0: proto.PolicySetupRequest.client_capabilities:type_name -> proto.PolicySetupRequest.ClientCapabilities
+	17, // 1: proto.PolicySetupRequest.entitlement:type_name -> proto.PolicySetupRequest.Entitlement
+	19, // 2: proto.PolicySetupResponse.server_capabilities:type_name -> proto.PolicySetupResponse.ServerCapabilities
+	27, // 3: proto.PolicySetupResponse.diagnostics:type_name -> proto.Diagnostic
+	5,  // 4: proto.RelationshipTree.relationships:type_name -> proto.Relationship
+	21, // 5: proto.Relationship.matches:type_name -> proto.Relationship.Match
+	5,  // 6: proto.Relationship.relationships:type_name -> proto.Relationship
+	28, // 7: proto.Relationship.decl_range:type_name -> proto.Range
+	29, // 8: proto.PolicyEvaluateResourceRequest.attrs:type_name -> proto.ResourceAttributes
+	23, // 9: proto.PolicyEvaluateResourceRequest.metadata:type_name -> proto.PolicyEvaluateResourceRequest.ResourceMetadata
+	29, // 10: proto.PolicyEvaluateResourceRequest.prior_attrs:type_name -> proto.ResourceAttributes
+	7,  // 11: proto.PolicyEvaluateResourceRequest.relationships:type_name -> proto.Relation
+	0,  // 12: proto.PolicyEvaluateResourceRequest.phase:type_name -> proto.Phase
+	24, // 13: proto.Relation.resources:type_name -> proto.Relation.ResourcesEntry
+	1,  // 14: proto.Relation.completeness:type_name -> proto.Completeness
+	7,  // 15: proto.RelatedResource.relationships:type_name -> proto.Relation
+	30, // 16: proto.RelatedResource.operation:type_name -> proto.Operation
+	23, // 17: proto.RelatedResource.metadata:type_name -> proto.PolicyEvaluateResourceRequest.ResourceMetadata
+	29, // 18: proto.RelatedResource.attrs:type_name -> proto.ResourceAttributes
+	29, // 19: proto.RelatedResource.prior_attrs:type_name -> proto.ResourceAttributes
+	31, // 20: proto.PolicyEvaluationDetail.result:type_name -> proto.EvaluateResult
+	28, // 21: proto.PolicyEvaluationDetail.def_range:type_name -> proto.Range
+	10, // 22: proto.PolicyEvaluationDetail.enforce_results:type_name -> proto.EnforceBlockResult
+	27, // 23: proto.PolicyEvaluationDetail.diagnostics:type_name -> proto.Diagnostic
+	31, // 24: proto.EnforceBlockResult.result:type_name -> proto.EvaluateResult
+	28, // 25: proto.EnforceBlockResult.range:type_name -> proto.Range
+	27, // 26: proto.EnforceBlockResult.diagnostics:type_name -> proto.Diagnostic
+	32, // 27: proto.EnforceBlockResult.snippet:type_name -> proto.Snippet
+	31, // 28: proto.PolicyEvaluateResourceResponse.result:type_name -> proto.EvaluateResult
+	9,  // 29: proto.PolicyEvaluateResourceResponse.policy_details:type_name -> proto.PolicyEvaluationDetail
+	29, // 30: proto.PolicyEvaluateProviderRequest.attrs:type_name -> proto.ResourceAttributes
+	25, // 31: proto.PolicyEvaluateProviderRequest.metadata:type_name -> proto.PolicyEvaluateProviderRequest.ProviderMetadata
+	31, // 32: proto.PolicyEvaluateProviderResponse.result:type_name -> proto.EvaluateResult
+	9,  // 33: proto.PolicyEvaluateProviderResponse.policy_details:type_name -> proto.PolicyEvaluationDetail
+	29, // 34: proto.PolicyEvaluateModuleRequest.attrs:type_name -> proto.ResourceAttributes
+	26, // 35: proto.PolicyEvaluateModuleRequest.metadata:type_name -> proto.PolicyEvaluateModuleRequest.ModuleMetadata
+	31, // 36: proto.PolicyEvaluateModuleResponse.result:type_name -> proto.EvaluateResult
+	9,  // 37: proto.PolicyEvaluateModuleResponse.policy_details:type_name -> proto.PolicyEvaluationDetail
+	20, // 38: proto.PolicySetupResponse.ServerCapabilities.configurations:type_name -> proto.PolicySetupResponse.ServerCapabilities.ConfigurationsEntry
+	4,  // 39: proto.PolicySetupResponse.ServerCapabilities.relationships:type_name -> proto.RelationshipTree
+	18, // 40: proto.PolicySetupResponse.ServerCapabilities.ConfigurationsEntry.value:type_name -> proto.PolicySetupResponse.TerraformConfiguration
+	22, // 41: proto.Relationship.Match.keys:type_name -> proto.Relationship.Key
+	33, // 42: proto.Relationship.Key.key_path:type_name -> proto.AttributePath
+	33, // 43: proto.Relationship.Key.value_path:type_name -> proto.AttributePath
+	30, // 44: proto.PolicyEvaluateResourceRequest.ResourceMetadata.operation:type_name -> proto.Operation
+	8,  // 45: proto.Relation.ResourcesEntry.value:type_name -> proto.RelatedResource
+	2,  // 46: proto.Policy.Setup:input_type -> proto.PolicySetupRequest
+	6,  // 47: proto.Policy.EvaluateResource:input_type -> proto.PolicyEvaluateResourceRequest
+	12, // 48: proto.Policy.EvaluateProvider:input_type -> proto.PolicyEvaluateProviderRequest
+	14, // 49: proto.Policy.EvaluateModule:input_type -> proto.PolicyEvaluateModuleRequest
+	3,  // 50: proto.Policy.Setup:output_type -> proto.PolicySetupResponse
+	11, // 51: proto.Policy.EvaluateResource:output_type -> proto.PolicyEvaluateResourceResponse
+	13, // 52: proto.Policy.EvaluateProvider:output_type -> proto.PolicyEvaluateProviderResponse
+	15, // 53: proto.Policy.EvaluateModule:output_type -> proto.PolicyEvaluateModuleResponse
+	50, // [50:54] is the sub-list for method output_type
+	46, // [46:50] is the sub-list for method input_type
+	46, // [46:46] is the sub-list for extension type_name
+	46, // [46:46] is the sub-list for extension extendee
+	0,  // [0:46] is the sub-list for field type_name
 }
 
 func init() { file_policy_proto_init() }
@@ -1898,7 +2029,7 @@ func file_policy_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_policy_proto_rawDesc), len(file_policy_proto_rawDesc)),
-			NumEnums:      1,
+			NumEnums:      2,
 			NumMessages:   25,
 			NumExtensions: 0,
 			NumServices:   1,

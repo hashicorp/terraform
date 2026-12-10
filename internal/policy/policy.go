@@ -6,6 +6,7 @@ package policy
 import (
 	"context"
 	"path/filepath"
+	"slices"
 
 	"github.com/zclconf/go-cty/cty"
 
@@ -42,6 +43,13 @@ type Client interface {
 // inlined in every node (contract §3.2).
 type Relationships struct {
 	Trees []*proto.RelationshipTree
+
+	// Incremental is set if the plugin accepts EvaluateResource calls in
+	// phases, with relations sent as deltas during the walk.
+	Incremental bool
+	// GetResourcesTypes are the resource type patterns ("*" wildcard) whose
+	// policies call getresources, which run after the walk.
+	GetResourcesTypes []string
 }
 
 // CallbackService is an interface for registering a callback service with a policy engine.
@@ -144,6 +152,11 @@ type (
 		// relationship at the top of its type's tree. Only used for resource
 		// evaluations.
 		Relationships []*proto.Relation
+
+		// Phase says which enforce blocks run. In INCREMENTAL and
+		// GETRESOURCES, Relationships are a delta to the subject's earlier
+		// calls.
+		Phase proto.Phase
 	}
 
 	EnforcementResult struct {
@@ -299,4 +312,53 @@ func CtyToPolicyValue(raw cty.Value) PolicyValue {
 		Raw:           raw,
 		RedactedPaths: redactedPaths,
 	}
+}
+
+// resultRank orders results from the least to the most decisive, for
+// merging the results of phases.
+func resultRank(r EvaluateResult) int {
+	switch r {
+	case AllowResult:
+		return 1
+	case UnknownResult:
+		return 2
+	case PolicyErrorResult:
+		return 3
+	case DenyResult:
+		return 4
+	case SetupErrorResult:
+		return 5
+	default:
+		return 0
+	}
+}
+
+func worstResult(a, b EvaluateResult) EvaluateResult {
+	if resultRank(b) > resultRank(a) {
+		return b
+	}
+	return a
+}
+
+// MergeEvaluations merges the responses of the phases of one subject, each
+// of which ran a disjoint set of enforce blocks: the worst result wins.
+func MergeEvaluations(a, b EvaluationResponse) EvaluationResponse {
+	ret := a
+	ret.Overall = worstResult(a.Overall, b.Overall)
+	ret.Enforcements = append(slices.Clone(a.Enforcements), b.Enforcements...)
+	ret.Diagnostics = append(slices.Clone(a.Diagnostics), b.Diagnostics...)
+	ret.Policies = slices.Clone(a.Policies)
+	byAddr := make(map[string]*Policy, len(a.Policies))
+	for _, p := range a.Policies {
+		byAddr[p.Address] = p
+	}
+	for _, p := range b.Policies {
+		if q, ok := byAddr[p.Address]; ok {
+			q.Result = worstResult(q.Result, p.Result)
+			p.Result = q.Result
+			continue
+		}
+		ret.Policies = append(ret.Policies, p)
+	}
+	return ret
 }

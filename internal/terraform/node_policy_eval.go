@@ -37,6 +37,15 @@ func (n *nodePolicyEval) DynamicExpand(ctx EvalContext) (*Graph, tfdiags.Diagnos
 	ctx.State().Close()
 
 	_, span := tracer().Start(ctx.StopCtx(), "terraform.policy.evaluate")
+	if inc := policyGraph.incr; inc != nil {
+		// The objects of an incremental walk have the generation they were
+		// sent with.
+		inc.closeAll(ctx, policyGraph)
+		policyGraph.lock.Lock()
+		policyGraph.relations = inc.r
+		policyGraph.lock.Unlock()
+		return policyGraph.evalGraph(span), nil
+	}
 	if client := ctx.PolicyClient(); client != nil {
 		policyGraph.generation = client.NextGeneration()
 	}

@@ -628,6 +628,9 @@ func (n *NodeAbstractResourceInstance) writeChange(ctx EvalContext, change *plan
 	}
 
 	changes.AppendResourceInstanceChange(change)
+	if policyGraph := ctx.PolicyGraph(); policyGraph != nil && policyGraph.incr != nil && !n.preDestroyRefresh {
+		policyGraph.incr.planned(ctx, policyGraph, change, deposedKey == states.NotDeposed)
+	}
 	if deposedKey == states.NotDeposed {
 		// add the change to the policy graph if it's not a pre-destroy refresh.
 		// Pre-destroy refreshes do not need to be sent for policy evaluation because

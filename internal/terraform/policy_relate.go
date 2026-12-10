@@ -219,6 +219,13 @@ type policyRelations struct {
 	// deferred are the deferred instances of each type, with the addresses
 	// of their provider configurations, by address.
 	deferred map[policyTypeKey]map[string]string
+
+	// keyPaths, if set, are read as objects are added, for relations built
+	// while the walk adds objects.
+	keyPaths map[policyTypeKey][][]string
+	// open, if set, returns true for a type that the walk can still add
+	// objects of: relations to it are OPEN.
+	open func(policyTypeKey) bool
 }
 
 func newPolicyRelations(trees []*proto.RelationshipTree, plan bool) *policyRelations {
@@ -237,6 +244,12 @@ func newPolicyRelations(trees []*proto.RelationshipTree, plan bool) *policyRelat
 }
 
 func (r *policyRelations) add(obj *policyObject) {
+	if r.keyPaths != nil {
+		obj.reads = make(map[string]policyRead, len(r.keyPaths[obj.typ]))
+		for _, path := range r.keyPaths[obj.typ] {
+			obj.reads[strings.Join(path, ".")] = obj.readPath(path)
+		}
+	}
 	r.objects[obj.typ] = append(r.objects[obj.typ], obj)
 	r.byID[obj.id] = obj
 }
@@ -302,6 +315,9 @@ func (r *policyRelations) relations(from *policyObject, nodes []*proto.Relations
 			case policyUndecided:
 				undecided = true
 			}
+		}
+		if r.open != nil && r.open(key) {
+			continue
 		}
 		rel.Completeness, rel.Deferred = r.completeness(key, from, undecided)
 	}

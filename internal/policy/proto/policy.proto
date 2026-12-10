@@ -86,6 +86,12 @@ message PolicySetupResponse {
     repeated RelationshipTree relationships = 4;
     // The plugin accepts identifiers in GetResourcesResponse.
     bool getresources_identifiers = 5;
+    // The resource types (or type patterns) that have enforce blocks calling
+    // getresources: Core evaluates them with GETRESOURCES_PHASE after the walk.
+    repeated string getresources_types = 6;
+    // The plugin accepts EvaluateResource phases and relation deltas: several
+    // calls for one identifier, each with the relations new since the last.
+    bool incremental = 7;
   }
 
   // service_capabilities will be populated by the server to indicate which
@@ -152,7 +158,12 @@ message PolicyEvaluateResourceRequest {
   string identifier = 6;
 
   // One per Relationship at the top of the subject type's tree, in the tree's order.
+  // With incremental, a later call for the same identifier carries only what's
+  // new: new resources, and a Relation's completeness once it's no longer open.
   repeated Relation relationships = 7;
+
+  // Which enforce blocks to evaluate.
+  Phase phase = 8;
 
   message ResourceMetadata {
     string provider_type = 1;
@@ -178,10 +189,22 @@ message RelatedResource {
   // One per Relationship nested under the one that reached it.
   repeated Relation relationships = 1;
   Operation operation = 2;                   // CREATE, UPDATE, DELETE or NO_OP
+  // The resource's values, set the first time its identifier crosses the
+  // wire in the session, so the plugin needn't call GetResourcesByIdentifier.
+  string type = 3;
+  PolicyEvaluateResourceRequest.ResourceMetadata metadata = 4;
+  ResourceAttributes attrs = 5;              // absent for DELETE
+  ResourceAttributes prior_attrs = 6;        // absent for CREATE
+}
+
+enum Phase {
+  ALL_PHASE = 0;                             // every enforce block
+  INCREMENTAL_PHASE = 1;                     // the blocks that don't call getresources
+  GETRESOURCES_PHASE = 2;                    // only the blocks that call getresources
 }
 
 enum Completeness {
-  INVALID_COMPLETENESS = 0;
+  OPEN_COMPLETENESS = 0;                     // more resources may follow in a later delta
   COMPLETE_COMPLETENESS = 1;                 // every related resource is here
   PLAN_COMPLETENESS = 2;                     // a plan: candidates Core isn't certain of are left out
   DEFERRED_COMPLETENESS = 3;                 // instances that could be related are deferred
