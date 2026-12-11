@@ -33,6 +33,7 @@ import (
 	"github.com/hashicorp/terraform/internal/initwd"
 	"github.com/hashicorp/terraform/internal/policy"
 	"github.com/hashicorp/terraform/internal/providercache"
+	"github.com/hashicorp/terraform/internal/stacksce"
 	"github.com/hashicorp/terraform/internal/states"
 	"github.com/hashicorp/terraform/internal/tfdiags"
 	tfversion "github.com/hashicorp/terraform/version"
@@ -58,6 +59,11 @@ func (c *InitCommand) Run(args []string) int {
 
 	// Log version output
 	view.Version()
+
+	// If we have any stack configuration files, we need to use that runtime instead.
+	if stacksce.HasStackConfig(".") {
+		return c.stacksCEInit(initArgs)
+	}
 
 	loader, err := c.initConfigLoader()
 	if err != nil {

@@ -42,10 +42,25 @@ type uIInput struct {
 	listening int32
 	result    chan string
 	err       chan string
+	bufReader *bufio.Reader
 
 	interrupted bool
 	l           sync.Mutex
 	once        sync.Once
+}
+
+var stdinReader = sync.OnceValue(func() *bufio.Reader {
+	return bufio.NewReader(os.Stdin)
+})
+
+func (i *uIInput) reader() *bufio.Reader {
+	if i.Reader == os.Stdin {
+		return stdinReader()
+	}
+	if i.bufReader == nil {
+		i.bufReader = bufio.NewReader(i.Reader)
+	}
+	return i.bufReader
 }
 
 // The InputRequester interface is used by calling code to interact with the UI input system.
@@ -186,8 +201,7 @@ func (i *uIInput) Input(ctx context.Context, opts *terraform.InputOpts) (string,
 		if opts.Secret && isatty.IsTerminal(os.Stdin.Fd()) {
 			line, err = speakeasy.Ask("")
 		} else {
-			buf := bufio.NewReader(i.Reader)
-			line, err = buf.ReadString('\n')
+			line, err = i.reader().ReadString('\n')
 		}
 		if err != nil {
 			log.Printf("[ERR] UIInput scan err: %s", err)

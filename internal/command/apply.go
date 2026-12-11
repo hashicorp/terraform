@@ -12,6 +12,7 @@ import (
 	"github.com/hashicorp/terraform/internal/command/views"
 	"github.com/hashicorp/terraform/internal/plans/planfile"
 	"github.com/hashicorp/terraform/internal/policy"
+	"github.com/hashicorp/terraform/internal/stacksce"
 	"github.com/hashicorp/terraform/internal/tfdiags"
 )
 
@@ -54,6 +55,11 @@ func (c *ApplyCommand) Run(rawArgs []string) int {
 
 	// Log version output
 	view.Version()
+
+	// If we have any stack configuration files, we need to use that runtime instead.
+	if stacksce.HasStackConfig(".") {
+		return c.stacksCEApply(args, c.Destroy)
+	}
 
 	loader, err := c.initConfigLoader()
 	if err != nil {
