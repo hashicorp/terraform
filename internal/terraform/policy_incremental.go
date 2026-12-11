@@ -4,10 +4,13 @@
 package terraform
 
 import (
-	"maps"
 	"path"
 	"slices"
+	"strings"
 	"sync"
+
+	"github.com/zclconf/go-cty/cty"
+	protobuf "google.golang.org/protobuf/proto"
 
 	"github.com/hashicorp/terraform/internal/addrs"
 	"github.com/hashicorp/terraform/internal/dag"
@@ -23,21 +26,44 @@ import (
 // it finds, or relation it closes, is a delta in a later call for every
 // subject whose relations reach it. The GETRESOURCES phase runs after the
 // walk.
+//
+// The relations of the walk are a DAG of states, one per relationship node
+// and object the node is walked from, shared by every subject whose
+// relations reach them. Each object the walk adds is matched against the
+// states that can relate it, found through a value index, and each state
+// created is matched against the objects added so far, found the same way.
+// A new member or a closed relation is a delta that goes up the DAG to the
+// subjects. policyMatches decides each relation, so the relations a subject
+// ends with are those the batch relations build.
 type policyIncremental struct {
 	run      *policyRunOpts
 	keyPaths map[policyTypeKey][][]string
 
 	mu sync.Mutex
-	// r are the relations of the objects planned so far. Relations to a
-	// type are OPEN until the type closes.
-	r      *policyRelations
+	// r are the objects added so far.
+	r *policyRelations
+	// closed are the type names the walk can add no more objects of.
 	closed map[string]bool
 	// subjects are by identifier.
 	subjects map[string]*policySubject
-	// watch are the subjects whose relations reach a type, by type name.
-	watch map[string][]*policySubject
-	// treeTypes are the type names that the tree of a subject type reaches.
-	treeTypes map[policyTypeKey][]string
+
+	states map[policyStateKey]*policyRelState
+	// byOther are the states by the type name of their relation's other
+	// side.
+	byOther map[string][]*policyRelState
+	// groupsByNode and groupsByOther index the states of each relationship
+	// node by the values of the first key of each match, by node and by
+	// the type key of the node's other side.
+	groupsByNode  map[*proto.Relationship][]*policyStateGroup
+	groupsByOther map[policyTypeKey][]*policyStateGroup
+	// objects index the objects added by the values of each key path of
+	// their type.
+	objects map[policyPathKey]*policyIndex[*policyObject]
+
+	// touched are the subjects with a pending delta since the last
+	// takeTouched.
+	touched    []*policySubject
+	touchedSet map[*policySubject]bool
 }
 
 // policySubject is a subject of an incremental walk. Its calls are
@@ -46,36 +72,113 @@ type policySubject struct {
 	ctx EvalContext
 	in  *policyEvalInput
 
-	mu sync.Mutex
-	// sent are the relations the plugin knows of.
-	sent    []*proto.Relation
+	// pending is the delta not sent yet, merged in order. It's guarded by
+	// the policyIncremental's mu.
+	pending []*proto.Relation
+
+	mu      sync.Mutex
 	started bool
 	latest  policy.EvaluationResponse
 }
 
+type policyStateKey struct {
+	node *proto.Relationship
+	from string
+}
+
+type policyPathKey struct {
+	typ  policyTypeKey
+	path string
+}
+
+// policyRelState is the relation of a relationship node walked from an
+// object.
+type policyRelState struct {
+	node      *proto.Relationship
+	from      *policyObject
+	other     policyTypeKey
+	fromIsKey bool
+	// errored is set if the from object's type is on neither side of the
+	// node.
+	errored bool
+
+	members      map[string]*policyMember
+	undecided    bool
+	completeness proto.Completeness
+	deferred     []string
+
+	// parents are the members whose relations this is.
+	parents []policyRelParent
+	// subject is set for a relation at the top of a subject's tree.
+	subject *policySubject
+}
+
+type policyMember struct {
+	obj *policyObject
+	// children are the relations of the member, in node order.
+	children []*policyRelState
+}
+
+type policyRelParent struct {
+	st     *policyRelState
+	member string
+}
+
+// policyStateGroup indexes the states of a node walked from one side by
+// what the first key of a match reads from the from object.
+type policyStateGroup struct {
+	fromIsKey           bool
+	fromPath, otherPath []string
+	idx                 policyIndex[*policyRelState]
+}
+
 func newPolicyIncremental(run *policyRunOpts) *policyIncremental {
 	inc := &policyIncremental{
-		run:       run,
-		keyPaths:  policyKeyPathsByType(run.Relationships),
-		r:         newPolicyRelations(run.Relationships.Trees, true),
-		closed:    make(map[string]bool),
-		subjects:  make(map[string]*policySubject),
-		watch:     make(map[string][]*policySubject),
-		treeTypes: make(map[policyTypeKey][]string),
+		run:           run,
+		keyPaths:      policyKeyPathsByType(run.Relationships),
+		r:             newPolicyRelations(run.Relationships.Trees, true),
+		closed:        make(map[string]bool),
+		subjects:      make(map[string]*policySubject),
+		states:        make(map[policyStateKey]*policyRelState),
+		byOther:       make(map[string][]*policyRelState),
+		groupsByNode:  make(map[*proto.Relationship][]*policyStateGroup),
+		groupsByOther: make(map[policyTypeKey][]*policyStateGroup),
+		objects:       make(map[policyPathKey]*policyIndex[*policyObject]),
+		touchedSet:    make(map[*policySubject]bool),
 	}
 	inc.r.keyPaths = inc.keyPaths
-	inc.r.open = func(key policyTypeKey) bool { return !inc.closed[key.typ] }
-	for key, tree := range inc.r.trees {
-		types := make(map[string]bool)
-		var walk func([]*proto.Relationship)
-		walk = func(defs []*proto.Relationship) {
-			for _, def := range defs {
-				types[def.KeyType], types[def.ValueType] = true, true
-				walk(def.Relationships)
+	inc.r.onAdd = inc.added
+	var walk func([]*proto.Relationship)
+	walk = func(nodes []*proto.Relationship) {
+		for _, node := range nodes {
+			for _, fromIsKey := range []bool{true, false} {
+				// A from object of a node relating a type to itself is
+				// always the key.
+				if !fromIsKey && node.KeyType == node.ValueType {
+					continue
+				}
+				other := policyTypeKey{source: node.ProviderSource, typ: node.ValueType}
+				if !fromIsKey {
+					other.typ = node.KeyType
+				}
+				for _, match := range node.Matches {
+					if len(match.Keys) == 0 {
+						continue
+					}
+					fromPath, otherPath := policyKeyPathNames(match.Keys[0].KeyPath), policyKeyPathNames(match.Keys[0].ValuePath)
+					if !fromIsKey {
+						fromPath, otherPath = otherPath, fromPath
+					}
+					g := &policyStateGroup{fromIsKey: fromIsKey, fromPath: fromPath, otherPath: otherPath}
+					inc.groupsByNode[node] = append(inc.groupsByNode[node], g)
+					inc.groupsByOther[other] = append(inc.groupsByOther[other], g)
+				}
 			}
+			walk(node.Relationships)
 		}
+	}
+	for _, tree := range run.Relationships.Trees {
 		walk(tree.Relationships)
-		inc.treeTypes[key] = slices.Sorted(maps.Keys(types))
 	}
 	return inc
 }
@@ -118,28 +221,21 @@ func (inc *policyIncremental) planned(ctx EvalContext, ps *policySubgraph, chang
 
 	inc.mu.Lock()
 	c.addChange(change, nil)
-	refresh := slices.Clone(inc.watch[change.Addr.Resource.Resource.Type])
 	for _, s := range news {
-		inc.subjects[s.in.obj.Identifier()] = s
-		for _, typ := range inc.treeTypes[s.in.from.typ] {
-			inc.watch[typ] = append(inc.watch[typ], s)
-		}
-		if !slices.Contains(refresh, s) {
-			refresh = append(refresh, s)
-		}
+		inc.open(s)
 	}
+	touched := inc.takeTouched()
 	inc.mu.Unlock()
 
-	// ponytail: each event recomputes the relations of the subjects it
-	// concerns and diffs them against what was sent, rather than indexing
-	// objects by key value.
-	for _, s := range refresh {
+	for _, s := range touched {
 		inc.refresh(s)
 	}
 }
 
 // close closes a type once the walk can add no objects of it, after the
-// configuration resources of the type. With refresh, it sends the subjects
+// configuration resources of the type: it adds the objects of the type that
+// are only in state, e.g. those of instances that -target leaves out, and
+// settles the relations to the type. With refresh, it sends the subjects
 // whose relations reach it the delta.
 func (inc *policyIncremental) close(ctx EvalContext, ps *policySubgraph, typ string, refresh bool) {
 	inc.mu.Lock()
@@ -150,45 +246,44 @@ func (inc *policyIncremental) close(ctx EvalContext, ps *policySubgraph, typ str
 	c := &policyCollector{ctx: ctx, ps: ps, keyPaths: inc.keyPaths, r: inc.r}
 	changed := policyChangedSet(ctx.Changes().ResourceInstanceChanges(), typ)
 	deferred, deferredResources := c.deferrals(typ)
+	state := ctx.State().Lock()
+	c.addState(state, changed, deferred, typ)
+	ctx.State().Unlock()
 	c.checkExpandedInstances(changed, deferred, deferredResources, typ)
-	inc.closed[typ] = true
-	subs := slices.Clone(inc.watch[typ])
+	inc.closeType(typ)
+	touched := inc.takeTouched()
 	inc.mu.Unlock()
 
 	if refresh {
-		for _, s := range subs {
+		for _, s := range touched {
 			inc.refresh(s)
 		}
 	}
 }
 
-// closeAll closes the types still open at the end of the walk, e.g. those
-// without a close node with -target. The subjects get the delta when they
-// finish.
+// closeAll closes the types still open at the end of the walk. The subjects
+// get the delta when they finish.
 func (inc *policyIncremental) closeAll(ctx EvalContext, ps *policySubgraph) {
-	// ponytail: the objects of instances that are only in state, which the
-	// batch walk adds with addState, aren't added; a normal plan has a
-	// change for each instance.
 	for key := range inc.keyPaths {
 		inc.close(ctx, ps, key.typ, false)
 	}
 }
 
-// refresh sends a subject the delta between its relations and those sent,
-// and the subject itself on its first call.
+// refresh sends a subject its pending delta, and the subject itself on its
+// first call.
 func (inc *policyIncremental) refresh(s *policySubject) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	inc.mu.Lock()
-	cur := inc.r.subject(s.in.from)
+	delta := s.pending
+	s.pending = nil
 	inc.mu.Unlock()
 
-	delta := policyRelationsDelta(s.sent, cur)
 	if s.started && len(delta) == 0 {
 		return
 	}
-	s.latest = s.in.evaluate(s.ctx, delta, proto.Phase_INCREMENTAL_PHASE)
-	s.started, s.sent = true, cur
+	s.latest = s.in.evaluate(s.ctx, delta, proto.Phase_INCREMENTAL_PHASE, s.started)
+	s.started = true
 }
 
 // finish sends a subject its last delta after the walk, runs the
@@ -200,7 +295,7 @@ func (inc *policyIncremental) finish(ctx EvalContext, s *policySubject, in *poli
 	defer s.mu.Unlock()
 	result := s.latest
 	if policyTypeMatches(inc.run.Relationships.GetResourcesTypes, in.addr.Resource.Resource.Type) {
-		result = policy.MergeEvaluations(result, in.evaluate(ctx, nil, proto.Phase_GETRESOURCES_PHASE))
+		result = policy.MergeEvaluations(result, in.evaluate(ctx, nil, proto.Phase_GETRESOURCES_PHASE, true))
 	}
 	return result
 }
@@ -214,40 +309,320 @@ func policyTypeMatches(patterns []string, typ string) bool {
 	return false
 }
 
-// policyRelationsDelta returns what cur adds to sent: the relations whose
-// completeness changed, new members with their whole subtrees, and the
-// deltas of existing members. Relations are in tree order in both, and a
-// relation's completeness is OPEN in a delta if it didn't change.
-func policyRelationsDelta(sent, cur []*proto.Relation) []*proto.Relation {
-	var ret []*proto.Relation
-	for i, c := range cur {
-		var s *proto.Relation
-		if i < len(sent) {
-			s = sent[i]
+// open makes a subject of an object: its pending delta is its whole
+// relations. inc.mu must be held, and the subject's objects added.
+func (inc *policyIncremental) open(s *policySubject) {
+	id := s.in.from.id
+	inc.subjects[id] = s
+	inc.touch(s)
+	tree := inc.r.trees[s.in.from.typ]
+	if tree == nil {
+		return
+	}
+	from := s.in.from
+	if obj, ok := inc.r.byID[id]; ok {
+		from = obj
+	}
+	for _, node := range tree.Relationships {
+		st := inc.state(node, from)
+		st.subject = s
+		s.pending = append(s.pending, st.snapshot())
+	}
+}
+
+// closeType marks a type closed and settles the relations to it. inc.mu
+// must be held.
+func (inc *policyIncremental) closeType(typ string) {
+	inc.closed[typ] = true
+	for _, st := range inc.byOther[typ] {
+		inc.settle(st)
+	}
+}
+
+// added indexes an object the walk adds and relates it to the states that
+// can relate it. inc.mu must be held.
+func (inc *policyIncremental) added(obj *policyObject) {
+	for _, p := range inc.keyPaths[obj.typ] {
+		key := policyPathKey{typ: obj.typ, path: strings.Join(p, ".")}
+		idx := inc.objects[key]
+		if idx == nil {
+			idx = &policyIndex[*policyObject]{}
+			inc.objects[key] = idx
 		}
-		d := &proto.Relation{Relationship: c.Relationship, Resources: make(map[string]*proto.RelatedResource)}
-		changed := s == nil || s.Completeness != c.Completeness || !slices.Equal(s.Deferred, c.Deferred)
-		if changed {
-			d.Completeness, d.Deferred = c.Completeness, c.Deferred
+		idx.insert(obj, obj.read(p))
+	}
+
+	// Collect the candidates first: relating one can create states.
+	var candidates []*policyRelState
+	seen := make(map[*policyRelState]bool)
+	for _, g := range inc.groupsByOther[obj.typ] {
+		g.idx.lookup(obj.read(g.otherPath), func(st *policyRelState) {
+			if !seen[st] {
+				seen[st] = true
+				candidates = append(candidates, st)
+			}
+		})
+	}
+	for _, st := range candidates {
+		inc.relate(st, obj, true)
+	}
+}
+
+// state returns the state of a node walked from an object, creating it,
+// with the members among the objects added so far, if there's none.
+func (inc *policyIncremental) state(node *proto.Relationship, from *policyObject) *policyRelState {
+	key := policyStateKey{node: node, from: from.id}
+	if st := inc.states[key]; st != nil {
+		return st
+	}
+	st := &policyRelState{node: node, from: from, members: make(map[string]*policyMember)}
+	inc.states[key] = st
+	switch from.typ.typ {
+	case node.KeyType:
+		st.fromIsKey, st.other = true, policyTypeKey{source: node.ProviderSource, typ: node.ValueType}
+	case node.ValueType:
+		st.other = policyTypeKey{source: node.ProviderSource, typ: node.KeyType}
+	default:
+		st.errored, st.completeness = true, proto.Completeness_ERROR_COMPLETENESS
+		return st
+	}
+	inc.byOther[st.other.typ] = append(inc.byOther[st.other.typ], st)
+
+	var candidates []*policyObject
+	seen := make(map[*policyObject]bool)
+	for _, g := range inc.groupsByNode[node] {
+		if g.fromIsKey != st.fromIsKey {
+			continue
 		}
-		for id, m := range c.Resources {
-			var prev *proto.RelatedResource
-			if s != nil {
-				prev = s.Resources[id]
-			}
-			if prev == nil {
-				d.Resources[id] = m
-				continue
-			}
-			if sub := policyRelationsDelta(prev.Relationships, m.Relationships); len(sub) > 0 {
-				d.Resources[id] = &proto.RelatedResource{Operation: m.Operation, Relationships: sub}
-			}
-		}
-		if changed || len(d.Resources) > 0 {
-			ret = append(ret, d)
+		read := from.read(g.fromPath)
+		g.idx.insert(st, read)
+		if idx := inc.objects[policyPathKey{typ: st.other, path: strings.Join(g.otherPath, ".")}]; idx != nil {
+			idx.lookup(read, func(obj *policyObject) {
+				if !seen[obj] {
+					seen[obj] = true
+					candidates = append(candidates, obj)
+				}
+			})
 		}
 	}
+	for _, obj := range candidates {
+		inc.relate(st, obj, false)
+	}
+	if inc.closed[st.other.typ] {
+		st.completeness, st.deferred = inc.r.completeness(st.other, st.from, st.undecided)
+	}
+	return st
+}
+
+// relate makes an object a member of a state if they are related, and
+// records an undecided candidate. With send, a new member is a delta.
+func (inc *policyIncremental) relate(st *policyRelState, obj *policyObject, send bool) {
+	if obj.addr == st.from.addr || obj.provider != st.from.provider || st.members[obj.id] != nil {
+		return
+	}
+	switch policyMatches(st.node, st.fromIsKey, st.from, obj) {
+	case policyRelated:
+		m := &policyMember{obj: obj}
+		st.members[obj.id] = m
+		for _, child := range st.node.Relationships {
+			cs := inc.state(child, obj)
+			cs.parents = append(cs.parents, policyRelParent{st: st, member: obj.id})
+			m.children = append(m.children, cs)
+		}
+		if send {
+			inc.propagate(st, &proto.Relation{
+				Relationship: st.node.Name,
+				Resources:    map[string]*proto.RelatedResource{obj.id: m.snapshot()},
+			})
+		}
+	case policyUndecided:
+		if !st.undecided {
+			st.undecided = true
+			if send {
+				inc.settle(st)
+			}
+		}
+	}
+}
+
+// settle sets the completeness of a state whose other type is closed, and
+// sends it if it changed.
+func (inc *policyIncremental) settle(st *policyRelState) {
+	if st.errored || !inc.closed[st.other.typ] {
+		return
+	}
+	c, deferred := inc.r.completeness(st.other, st.from, st.undecided)
+	if c == st.completeness && slices.Equal(deferred, st.deferred) {
+		return
+	}
+	st.completeness, st.deferred = c, deferred
+	inc.propagate(st, &proto.Relation{
+		Relationship: st.node.Name,
+		Completeness: c,
+		Deferred:     slices.Clone(deferred),
+		Resources:    make(map[string]*proto.RelatedResource),
+	})
+}
+
+// propagate adds a delta of a state to the pending deltas of the subjects
+// whose relations reach the state.
+func (inc *policyIncremental) propagate(st *policyRelState, delta *proto.Relation) {
+	if s := st.subject; s != nil {
+		s.pending = policyMergeRelations(s.pending, []*proto.Relation{delta})
+		inc.touch(s)
+	}
+	for _, p := range st.parents {
+		inc.propagate(p.st, &proto.Relation{
+			Relationship: p.st.node.Name,
+			Resources: map[string]*proto.RelatedResource{p.member: {
+				Operation:     p.st.members[p.member].obj.op,
+				Relationships: []*proto.Relation{delta},
+			}},
+		})
+	}
+}
+
+func (inc *policyIncremental) touch(s *policySubject) {
+	if !inc.touchedSet[s] {
+		inc.touchedSet[s] = true
+		inc.touched = append(inc.touched, s)
+	}
+}
+
+// takeTouched returns the subjects touched since the last call. inc.mu must
+// be held.
+func (inc *policyIncremental) takeTouched() []*policySubject {
+	ret := inc.touched
+	inc.touched = nil
+	clear(inc.touchedSet)
 	return ret
+}
+
+func (st *policyRelState) snapshot() *proto.Relation {
+	rel := &proto.Relation{
+		Relationship: st.node.Name,
+		Completeness: st.completeness,
+		Deferred:     slices.Clone(st.deferred),
+		Resources:    make(map[string]*proto.RelatedResource, len(st.members)),
+	}
+	for id, m := range st.members {
+		rel.Resources[id] = m.snapshot()
+	}
+	return rel
+}
+
+func (m *policyMember) snapshot() *proto.RelatedResource {
+	rr := &proto.RelatedResource{Operation: m.obj.op, Relationships: make([]*proto.Relation, 0, len(m.children))}
+	for _, cs := range m.children {
+		rr.Relationships = append(rr.Relationships, cs.snapshot())
+	}
+	return rr
+}
+
+// policyMergeRelations merges a delta into relations, the way the plugin
+// does: relations by name, members by identifier, and a completeness other
+// than OPEN replaces the relation's. It updates base in place and copies
+// what it takes from delta.
+func policyMergeRelations(base, delta []*proto.Relation) []*proto.Relation {
+	for _, d := range delta {
+		i := slices.IndexFunc(base, func(r *proto.Relation) bool { return r.Relationship == d.Relationship })
+		if i < 0 {
+			base = append(base, protobuf.Clone(d).(*proto.Relation))
+			continue
+		}
+		r := base[i]
+		if d.Completeness != proto.Completeness_OPEN_COMPLETENESS {
+			r.Completeness, r.Deferred = d.Completeness, slices.Clone(d.Deferred)
+		}
+		for id, dm := range d.Resources {
+			if r.Resources == nil {
+				r.Resources = make(map[string]*proto.RelatedResource)
+			}
+			if cur := r.Resources[id]; cur != nil {
+				cur.Relationships = policyMergeRelations(cur.Relationships, dm.Relationships)
+				continue
+			}
+			r.Resources[id] = protobuf.Clone(dm).(*proto.RelatedResource)
+		}
+	}
+	return base
+}
+
+// policyIndex finds the entries that a key read can relate to: those that
+// share a known value with it, and those whose read isn't wholly known. A
+// key holds or is undecided only between such reads (contract §3.5), so the
+// index finds a superset of the entries related or undecided.
+type policyIndex[T any] struct {
+	buckets map[string][]T
+	// wild are the entries whose read isn't wholly known.
+	wild []T
+	// all are the entries with a read that isn't empty.
+	all []T
+}
+
+func (x *policyIndex[T]) insert(v T, read policyRead) {
+	if read.empty() {
+		return
+	}
+	x.all = append(x.all, v)
+	if !read.known() {
+		x.wild = append(x.wild, v)
+		return
+	}
+	if x.buckets == nil {
+		x.buckets = make(map[string][]T)
+	}
+	seen := make(map[string]bool, len(read.vals))
+	for _, val := range read.vals {
+		if k := policyIndexKey(val); !seen[k] {
+			seen[k] = true
+			x.buckets[k] = append(x.buckets[k], v)
+		}
+	}
+}
+
+// lookup calls fn for each entry a read can relate to, possibly more than
+// once.
+func (x *policyIndex[T]) lookup(read policyRead, fn func(T)) {
+	switch {
+	case read.empty():
+		return
+	case !read.known():
+		for _, v := range x.all {
+			fn(v)
+		}
+		return
+	}
+	for _, val := range read.vals {
+		for _, v := range x.buckets[policyIndexKey(val)] {
+			fn(v)
+		}
+	}
+	for _, v := range x.wild {
+		fn(v)
+	}
+}
+
+// policyIndexKey returns a bucket of a known primitive value: equal values
+// have the same bucket. Numbers that aren't integers share one.
+func policyIndexKey(v cty.Value) string {
+	switch v.Type() {
+	case cty.String:
+		return "s:" + v.AsString()
+	case cty.Bool:
+		if v.True() {
+			return "b:true"
+		}
+		return "b:false"
+	case cty.Number:
+		if f := v.AsBigFloat(); f.IsInt() {
+			i, _ := f.Int(nil)
+			return "n:" + i.String()
+		}
+		return "n~"
+	default:
+		return "?"
+	}
 }
 
 // nodePolicyCloseType closes a type of the relationships in an incremental

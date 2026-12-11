@@ -143,6 +143,10 @@ message PolicyEvaluateResourceRequest {
   // resource is the resource type that the value represents.
   string resource = 2;
 
+  // In INCREMENTAL and GETRESOURCES, attrs, metadata and prior_attrs are set
+  // only on a subject's first call: later calls for the same identifier omit
+  // them, and the plugin uses those of the first call.
+  //
   // attrs contains the data that will eventually be made available within the
   // resource_value data referenced within Terraform Policy files.
   ResourceAttributes attrs = 3;

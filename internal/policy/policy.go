@@ -157,6 +157,11 @@ type (
 		// GETRESOURCES, Relationships are a delta to the subject's earlier
 		// calls.
 		Phase proto.Phase
+
+		// OmitSubject is set for a later call of a subject in INCREMENTAL or
+		// GETRESOURCES: the plugin has the subject from its first call, so
+		// its attrs, prior attrs and metadata aren't sent again.
+		OmitSubject bool
 	}
 
 	EnforcementResult struct {

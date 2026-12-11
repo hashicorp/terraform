@@ -642,6 +642,53 @@ func TestClientEvaluateRelationships(t *testing.T) {
 	}
 }
 
+// A later call of an incremental subject omits its values, and only those.
+func TestClientEvaluateOmitSubject(t *testing.T) {
+	var reqs []*proto.PolicyEvaluateResourceRequest
+	c := &client{
+		client: &stubPolicyClient{
+			evaluateResourceFn: func(req *proto.PolicyEvaluateResourceRequest) (*proto.PolicyEvaluateResourceResponse, error) {
+				reqs = append(reqs, req)
+				return &proto.PolicyEvaluateResourceResponse{Result: proto.EvaluateResult_ALLOW_EVALUATE_RESULT}, nil
+			},
+		},
+		callbackRegistry: callback.NewRegistry(),
+	}
+	val := cty.ObjectVal(map[string]cty.Value{"name": cty.StringVal("a")})
+	subject := testObject("a", val, cty.NilVal)
+	req := EvaluationRequest[*proto.PolicyEvaluateResourceRequest_ResourceMetadata]{
+		Target: "test_resource",
+		Attrs:  CtyToPolicyValue(val),
+		Object: subject,
+		Meta:   subject.Metadata,
+		Phase:  proto.Phase_INCREMENTAL_PHASE,
+	}
+	c.EvaluateResource(t.Context(), req)
+	req.OmitSubject = true
+	req.Relationships = []*proto.Relation{{Relationship: "r", Completeness: proto.Completeness_COMPLETE_COMPLETENESS}}
+	c.EvaluateResource(t.Context(), req)
+	// ALL always sends the subject.
+	req.Phase = proto.Phase_ALL_PHASE
+	c.EvaluateResource(t.Context(), req)
+
+	if len(reqs) != 3 {
+		t.Fatalf("got %d requests", len(reqs))
+	}
+	first, later, all := reqs[0], reqs[1], reqs[2]
+	if first.Attrs == nil || first.PriorAttrs == nil || first.Metadata == nil {
+		t.Fatalf("first call without the subject: %v", first)
+	}
+	if later.Attrs != nil || later.PriorAttrs != nil || later.Metadata != nil {
+		t.Fatalf("later call with the subject: %v", later)
+	}
+	if later.Identifier != first.Identifier || len(later.Relationships) != 1 || later.Phase != proto.Phase_INCREMENTAL_PHASE {
+		t.Fatalf("wrong later call: %v", later)
+	}
+	if all.Attrs == nil || all.Metadata == nil {
+		t.Fatalf("ALL call without the subject: %v", all)
+	}
+}
+
 // Each object is encoded once per session: the first registration of an
 // identifier wins, and getresources returns identifiers only when the plugin
 // accepts them.

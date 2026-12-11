@@ -67,7 +67,7 @@ func (n *nodeResourcePolicy) Execute(ctx EvalContext, operation walkOperation) t
 		if r := pg.walkRelations(); r != nil {
 			relations = r.subject(in.from)
 		}
-		result = in.evaluate(ctx, relations, proto.Phase_ALL_PHASE)
+		result = in.evaluate(ctx, relations, proto.Phase_ALL_PHASE, false)
 	}
 	if !result.Empty() {
 		hookErr := ctx.Hook(func(h Hook) (HookAction, error) {
@@ -90,8 +90,10 @@ type policyEvalInput struct {
 	callbacks callback.Functions
 }
 
-func (in *policyEvalInput) evaluate(ctx EvalContext, relations []*proto.Relation, phase proto.Phase) policy.EvaluationResponse {
-	return evaluatePolicies(ctx, in.addr, in.config, in.after, in.before, in.obj.Metadata, in.obj, in.callbacks, relations, phase)
+// evaluate evaluates the instance's policies. omitSubject is set for a later
+// call of an incremental subject.
+func (in *policyEvalInput) evaluate(ctx EvalContext, relations []*proto.Relation, phase proto.Phase, omitSubject bool) policy.EvaluationResponse {
+	return evaluatePolicies(ctx, in.addr, in.config, in.after, in.before, in.obj.Metadata, in.obj, in.callbacks, relations, phase, omitSubject)
 }
 
 // prepare returns the input of the resource instance's policy evaluations,

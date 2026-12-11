@@ -320,22 +320,29 @@ func (c *client) EvaluateResource(ctx context.Context, req EvaluationRequest[*pr
 		}
 	}
 
-	attrs, err := c.subjectAttributes(req.Object, object, req.Attrs, false)
-	if err != nil {
-		return ErrorEvalFromDiags(append(diags, &proto.Diagnostic{
-			Severity: proto.Severity_ERROR,
-			Summary:  "Failed to serialize attributes",
-			Detail:   fmt.Sprintf("Failed to serialize attributes: %v.", err),
-		}))
-	}
+	var attrs, priorAttrs *proto.ResourceAttributes
+	meta := req.Meta
+	if req.OmitSubject && req.Phase != proto.Phase_ALL_PHASE {
+		meta = nil
+	} else {
+		var err error
+		attrs, err = c.subjectAttributes(req.Object, object, req.Attrs, false)
+		if err != nil {
+			return ErrorEvalFromDiags(append(diags, &proto.Diagnostic{
+				Severity: proto.Severity_ERROR,
+				Summary:  "Failed to serialize attributes",
+				Detail:   fmt.Sprintf("Failed to serialize attributes: %v.", err),
+			}))
+		}
 
-	priorAttrs, err := c.subjectAttributes(req.Object, object, req.PriorAttrs, true)
-	if err != nil {
-		return ErrorEvalFromDiags(append(diags, &proto.Diagnostic{
-			Severity: proto.Severity_ERROR,
-			Summary:  "Failed to serialize prior attributes",
-			Detail:   fmt.Sprintf("Failed to serialize prior attributes: %v.", err),
-		}))
+		priorAttrs, err = c.subjectAttributes(req.Object, object, req.PriorAttrs, true)
+		if err != nil {
+			return ErrorEvalFromDiags(append(diags, &proto.Diagnostic{
+				Severity: proto.Severity_ERROR,
+				Summary:  "Failed to serialize prior attributes",
+				Detail:   fmt.Sprintf("Failed to serialize prior attributes: %v.", err),
+			}))
+		}
 	}
 
 	evalID := c.callbackRegistry.NextID()
@@ -344,7 +351,7 @@ func (c *client) EvaluateResource(ctx context.Context, req EvaluationRequest[*pr
 		Resource:      req.Target,
 		Attrs:         attrs,
 		PriorAttrs:    priorAttrs,
-		Metadata:      req.Meta,
+		Metadata:      meta,
 		Identifier:    identifier,
 		Relationships: req.Relationships,
 		Phase:         req.Phase,

@@ -315,7 +315,7 @@ func (b *PlanGraphBuilder) Steps() []GraphTransformer {
 		// Close the relationships' types for incremental policy evaluation.
 		&policyCloseTransformer{
 			PolicyClient: b.PolicyClient,
-			Skip:         b.Operation != walkPlan || b.queryPlan || b.skipPlanChanges || len(b.Targets) > 0,
+			Skip:         b.Operation != walkPlan || b.queryPlan || b.skipPlanChanges,
 		},
 
 		// Request policy evaluation for resources.

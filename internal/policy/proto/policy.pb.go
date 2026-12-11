@@ -426,6 +426,10 @@ type PolicyEvaluateResourceRequest struct {
 	EvaluationId uint32 `protobuf:"varint,1,opt,name=evaluation_id,json=evaluationId,proto3" json:"evaluation_id,omitempty"`
 	// resource is the resource type that the value represents.
 	Resource string `protobuf:"bytes,2,opt,name=resource,proto3" json:"resource,omitempty"`
+	// In INCREMENTAL and GETRESOURCES, attrs, metadata and prior_attrs are set
+	// only on a subject's first call: later calls for the same identifier omit
+	// them, and the plugin uses those of the first call.
+	//
 	// attrs contains the data that will eventually be made available within the
 	// resource_value data referenced within Terraform Policy files.
 	Attrs *ResourceAttributes `protobuf:"bytes,3,opt,name=attrs,proto3" json:"attrs,omitempty"`

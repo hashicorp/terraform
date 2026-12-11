@@ -223,9 +223,9 @@ type policyRelations struct {
 	// keyPaths, if set, are read as objects are added, for relations built
 	// while the walk adds objects.
 	keyPaths map[policyTypeKey][][]string
-	// open, if set, returns true for a type that the walk can still add
-	// objects of: relations to it are OPEN.
-	open func(policyTypeKey) bool
+	// onAdd, if set, is called with each object added, after its key paths
+	// are read.
+	onAdd func(*policyObject)
 }
 
 func newPolicyRelations(trees []*proto.RelationshipTree, plan bool) *policyRelations {
@@ -252,6 +252,9 @@ func (r *policyRelations) add(obj *policyObject) {
 	}
 	r.objects[obj.typ] = append(r.objects[obj.typ], obj)
 	r.byID[obj.id] = obj
+	if r.onAdd != nil {
+		r.onAdd(obj)
+	}
 }
 
 // finish sorts the objects and reads their key paths, before subjects are
@@ -315,9 +318,6 @@ func (r *policyRelations) relations(from *policyObject, nodes []*proto.Relations
 			case policyUndecided:
 				undecided = true
 			}
-		}
-		if r.open != nil && r.open(key) {
-			continue
 		}
 		rel.Completeness, rel.Deferred = r.completeness(key, from, undecided)
 	}

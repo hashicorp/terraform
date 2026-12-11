@@ -98,9 +98,7 @@ func (c *Context) planPolicyRunOpts(config *configs.Config, prevRunState *states
 		Schemas:       schemas,
 		Relationships: rels,
 	}
-	// ponytail: -target plans fall back to the end-of-walk batch, since
-	// untargeted relatives exist only in state.
-	if run.NormalPlan && rels.Incremental && len(opts.Targets) == 0 {
+	if run.NormalPlan && rels.Incremental {
 		run.Incremental = true
 		run.Generation = opts.PolicyClient.NextGeneration()
 	}
@@ -245,7 +243,7 @@ func collectPolicyRelations(ctx EvalContext, ps *policySubgraph) *policyRelation
 			c.addChange(change, state)
 		}
 	}
-	c.addState(state, changed, deferred)
+	c.addState(state, changed, deferred, "")
 	if run.NormalPlan {
 		c.checkExpandedInstances(changed, deferred, deferredResources, "")
 	}
@@ -467,8 +465,9 @@ func (c *policyCollector) addChange(change *plans.ResourceInstanceChange, state 
 // with states.ReadEachConfigResourceInstance, including instances whose key
 // or module instance key no longer exists in the configuration, but one
 // object per instance: that helper returns the current object once per
-// object of the instance.
-func (c *policyCollector) addState(state *states.State, changed, deferred map[string]struct{}) {
+// object of the instance. It adds only those of the given type unless only
+// is "".
+func (c *policyCollector) addState(state *states.State, changed, deferred map[string]struct{}, only string) {
 	cfg := c.ctx.Config()
 	if cfg == nil {
 		return
@@ -479,7 +478,7 @@ func (c *policyCollector) addState(state *states.State, changed, deferred map[st
 			continue
 		}
 		for _, rs := range ms.Resources {
-			if rs.Addr.Resource.Mode != addrs.ManagedResourceMode {
+			if rs.Addr.Resource.Mode != addrs.ManagedResourceMode || (only != "" && rs.Addr.Resource.Type != only) {
 				continue
 			}
 			key := policyTypeKey{source: rs.ProviderConfig.Provider.String(), typ: rs.Addr.Resource.Type}

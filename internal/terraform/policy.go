@@ -26,8 +26,10 @@ import (
 
 // evaluatePolicies evaluates the policies of a resource instance. obj is the
 // resource object, or nil for a discovered resource of a query, and
-// relations are its relations, or nil if the walk relates no instances.
-func evaluatePolicies(ctx EvalContext, target addrs.AbsResourceInstance, config *configs.Resource, attrs, priorAttrs cty.Value, meta *proto.PolicyEvaluateResourceRequest_ResourceMetadata, obj *callback.Object, callbacks callback.Functions, relations []*proto.Relation, phase proto.Phase) policy.EvaluationResponse {
+// relations are its relations, or nil if the walk relates no instances. With
+// omitSubject, a later call of an incremental subject, the subject's values
+// aren't sent again.
+func evaluatePolicies(ctx EvalContext, target addrs.AbsResourceInstance, config *configs.Resource, attrs, priorAttrs cty.Value, meta *proto.PolicyEvaluateResourceRequest_ResourceMetadata, obj *callback.Object, callbacks callback.Functions, relations []*proto.Relation, phase proto.Phase, omitSubject bool) policy.EvaluationResponse {
 	// We want a per-resource parent span so we can reason about the evaluation of individual
 	// resources in the trace
 	evalCtx := ctx.StopCtx()
@@ -46,6 +48,7 @@ func evaluatePolicies(ctx EvalContext, target addrs.AbsResourceInstance, config 
 		Callbacks:     callbacks,
 		Relationships: relations,
 		Phase:         phase,
+		OmitSubject:   omitSubject,
 	})
 
 	// Do a nil check because orphaned resources do not have a config, so we can't provide source information
