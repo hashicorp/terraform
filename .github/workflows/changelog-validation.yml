@@ -1,8 +1,7 @@
 # This workflow validates the entire changelog when combined with changie entries introduced
 # by the PR.
 #
-# This is separate from the "enforce-changelog" workflow as it needs to run in the context of
-# the PR branch, which is generally discouraged for "pull_request_target" triggered workflows.
+# This checks the fragment contents; Enforce Changelog checks which entries are required.
 
 name: Changelog Validation
 
