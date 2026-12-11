@@ -1,0 +1,41 @@
+// Copyright IBM Corp. 2014, 2026
+// SPDX-License-Identifier: BUSL-1.1
+
+syntax = "proto3";
+package stacksce1;
+
+import "google/protobuf/any.proto";
+import "stacks.proto";
+
+// These messages describe how Terraform CLI persists stack plans and stack
+// states on local disk when running Stacks without HCP Terraform
+// ("Stacks CE").
+//
+// They are deliberately wire-compatible with the "raw plan" and "raw state"
+// formats used by HCPT, so that a deployment state produced locally can
+// be uploaded to HCP Terraform as a .tfstackstate file and vice-versa. Only
+// field numbers and types matter for wire compatibility.
+
+// StackPlan is the content of a saved deployment plan (.tfstackplan).
+message StackPlan {
+    int64 format_version = 1;
+
+    // The full sequence of PlannedChange messages emitted by
+    // Stacks.PlanStackChanges, in emission order. The raw parts must be
+    // returned verbatim to Stacks.OpenPlan.
+    repeated terraform1.stacks.PlannedChange planned_changes = 2;
+
+    terraform1.stacks.PlanMode plan_mode = 3;
+}
+
+// StackState is the content of a deployment state file (.tfstackstate).
+message StackState {
+    int64 format_version = 1;
+
+    // Raw state entries maintained according to the AppliedChange protocol.
+    map<string, google.protobuf.Any> raw = 2;
+
+    // Change descriptions maintained according to the AppliedChange
+    // protocol. Stored verbatim, including unknown fields.
+    map<string, terraform1.stacks.AppliedChange.ChangeDescription> descriptions = 3;
+}

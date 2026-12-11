@@ -163,6 +163,20 @@ var protocSteps = []protocStep{
 		},
 	},
 	{
+		"stacksce1 (local storage formats for Stacks CE)",
+		"internal/stacksce/stacksce1",
+		[]string{
+			"--go_out=paths=source_relative:.",
+			"--go_opt=Mstacksce1.proto=github.com/hashicorp/terraform/internal/stacksce/stacksce1",
+			"--go_opt=Mstacks.proto=github.com/hashicorp/terraform/internal/rpcapi/terraform1/stacks",
+			"--go_opt=Mterraform1.proto=github.com/hashicorp/terraform/internal/rpcapi/terraform1",
+			"-I.",
+			"-I../../rpcapi/terraform1",
+			"-I../../rpcapi/terraform1/stacks",
+			"./stacksce1.proto",
+		},
+	},
+	{
 		"cloudproto1 (cloud protocol version 1)",
 		"internal/cloudplugin/cloudproto1",
 		[]string{
