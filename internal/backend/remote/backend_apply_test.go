@@ -1118,19 +1118,23 @@ func TestRemote_applyLockTimeout(t *testing.T) {
 	op.UIOut = b.CLI
 	op.Workspace = backend.DefaultStateName
 
+	// Listen for the lock timeout's SIGINT before starting the operation, so
+	// the signal cannot arrive before anything is listening for it.
+	sigint := make(chan os.Signal, 1)
+	signal.Notify(sigint, syscall.SIGINT)
+	defer signal.Stop(sigint)
+
 	_, err = b.Operation(context.Background(), op)
 	if err != nil {
 		t.Fatalf("error starting operation: %v", err)
 	}
 
-	sigint := make(chan os.Signal, 1)
-	signal.Notify(sigint, syscall.SIGINT)
+	// The lock timeout is 50 milliseconds. Wait well beyond that so that a
+	// slow or busy machine does not make the test flaky.
 	select {
 	case <-sigint:
-		// Stop redirecting SIGINT signals.
-		signal.Stop(sigint)
-	case <-time.After(200 * time.Millisecond):
-		t.Fatalf("expected lock timeout after 50 milliseconds, waited 200 milliseconds")
+	case <-time.After(5 * time.Second):
+		t.Fatalf("expected lock timeout after 50 milliseconds, waited 5 seconds")
 	}
 
 	if len(input.answers) != 2 {
