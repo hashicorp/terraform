@@ -4,11 +4,13 @@
 package plans
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/zclconf/go-cty/cty"
 
 	"github.com/hashicorp/terraform/internal/addrs"
+	"github.com/hashicorp/terraform/internal/states"
 )
 
 func TestChangesSyncResourceInstanceChanges(t *testing.T) {
@@ -91,5 +93,53 @@ func TestChangesSyncResourceInstanceChanges_empty(t *testing.T) {
 	cs := NewChanges().SyncWrapper()
 	if got := cs.ResourceInstanceChanges(); len(got) != 0 {
 		t.Fatalf("expected no changes, got %d", len(got))
+	}
+}
+
+func TestReadInstancesForConfigResource(t *testing.T) {
+	providerAddr := addrs.AbsProviderConfig{
+		Module:   addrs.RootModule,
+		Provider: addrs.NewDefaultProvider("test"),
+	}
+	mustAddr := func(s string) addrs.AbsResourceInstance {
+		addr, diags := addrs.ParseAbsResourceInstanceStr(s)
+		if diags.HasErrors() {
+			t.Fatal(diags.Err())
+		}
+		return addr
+	}
+
+	changes := NewChanges()
+	cs := changes.SyncWrapper()
+	add := func(addr string, deposed states.DeposedKey) {
+		cs.AppendResourceInstanceChange(&ResourceInstanceChange{
+			Addr:         mustAddr(addr),
+			PrevRunAddr:  mustAddr(addr),
+			DeposedKey:   deposed,
+			ProviderAddr: providerAddr,
+			Change:       Change{Action: Create, Before: cty.NullVal(cty.String), After: cty.StringVal(addr)},
+		})
+	}
+	add(`module.m["a"].test_thing.x[0]`, states.NotDeposed)
+	add(`test_thing.x`, states.NotDeposed)
+	add(`module.m["b"].test_thing.x[0]`, states.NotDeposed)
+	add(`module.m["a"].test_thing.x[0]`, states.DeposedKey("00000001"))
+	add(`module.m["a"].test_thing.y`, states.NotDeposed)
+	add(`module.m["a"].test_thing.x[1]`, states.NotDeposed)
+	cs.Close()
+
+	addr := mustAddr(`module.m["a"].test_thing.x[0]`).ContainingResource().Config()
+	want := []string{`module.m["a"].test_thing.x[0]`, `module.m["b"].test_thing.x[0]`, `module.m["a"].test_thing.x[1]`}
+	for range 2 {
+		var got []string
+		for c := range ReadInstancesForConfigResource(cs, addr) {
+			got = append(got, c.Addr.String())
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	}
+	if got := slices.Collect(ReadInstancesForConfigResource(cs, mustAddr("test_thing.z").ContainingResource().Config())); len(got) != 0 {
+		t.Fatalf("got %d changes for a resource without any", len(got))
 	}
 }

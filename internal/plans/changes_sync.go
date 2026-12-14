@@ -5,10 +5,12 @@ package plans
 
 import (
 	"iter"
+	"slices"
 	"sync"
 	"sync/atomic"
 
 	"github.com/hashicorp/terraform/internal/addrs"
+	"github.com/hashicorp/terraform/internal/states"
 )
 
 // ChangesSync is a wrapper around a Changes that provides a concurrency-safe
@@ -25,6 +27,11 @@ type ChangesSync struct {
 	lock    sync.Mutex
 	changes *Changes
 	closed  atomic.Bool
+
+	// byConfig indexes the current-object changes by configuration
+	// resource once the changes are closed, for ReadInstancesForConfigResource.
+	byConfig     map[addrs.UniqueKey][]*ResourceInstanceChange
+	byConfigOnce sync.Once
 }
 
 // AppendResourceInstanceChange records the given resource instance change in
@@ -129,7 +136,19 @@ func ReadInstancesForConfigResource(changesSync *ChangesSync, addr addrs.ConfigR
 		panic("ReadEachConfigResourceChange requires closed ChangesSync")
 	}
 
-	return changesSync.changes.InstancesForConfigResource(addr)
+	// The changes can't change anymore, so one pass indexes them for every
+	// later call instead of each call scanning them all.
+	changesSync.byConfigOnce.Do(func() {
+		changesSync.byConfig = make(map[addrs.UniqueKey][]*ResourceInstanceChange)
+		for _, rc := range changesSync.changes.Resources {
+			if rc.DeposedKey != states.NotDeposed {
+				continue
+			}
+			key := rc.Addr.ContainingResource().Config().UniqueKey()
+			changesSync.byConfig[key] = append(changesSync.byConfig[key], rc)
+		}
+	})
+	return slices.Values(changesSync.byConfig[addr.UniqueKey()])
 }
 
 // GetChangesForAbsResource searches the set of resource instance

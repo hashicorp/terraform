@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hcled"
@@ -538,6 +539,24 @@ func formatRunBinaryDiag(ctx *hcl.EvalContext, expr hcl.Expression) *DiagnosticT
 	return ret
 }
 
+// parsedSources caches the files parseRange parses, by name and source. A
+// run can render thousands of diagnostics, e.g. policy results, in a few
+// files.
+var parsedSources sync.Map // parsedSourceKey -> parsedSource
+
+type parsedSourceKey struct {
+	filename string
+	src      *byte
+	len      int
+}
+
+type parsedSource struct {
+	// src keeps the source alive, so its address isn't reused while it's a
+	// key.
+	src  []byte
+	file *hcl.File
+}
+
 func parseRange(src []byte, rng hcl.Range) (*hcl.File, int) {
 	filename := rng.Filename
 	offset := rng.Start.Byte
@@ -545,8 +564,16 @@ func parseRange(src []byte, rng hcl.Range) (*hcl.File, int) {
 	// We need to re-parse here to get a *hcl.File we can interrogate. This
 	// is not awesome since we presumably already parsed the file earlier too,
 	// but this re-parsing is architecturally simpler than retaining all of
-	// the hcl.File objects and we only do this in the case of an error anyway
-	// so the overhead here is not a big problem.
+	// the hcl.File objects. The source of a run doesn't change, so we parse
+	// each file once.
+	var key parsedSourceKey
+	if len(src) > 0 {
+		key = parsedSourceKey{filename: filename, src: &src[0], len: len(src)}
+		if cached, ok := parsedSources.Load(key); ok {
+			return cached.(parsedSource).file, offset
+		}
+	}
+
 	parser := hclparse.NewParser()
 	var file *hcl.File
 
@@ -557,6 +584,9 @@ func parseRange(src []byte, rng hcl.Range) (*hcl.File, int) {
 		file, _ = parser.ParseHCL(src, filename)
 	}
 
+	if len(src) > 0 {
+		parsedSources.Store(key, parsedSource{src: src, file: file})
+	}
 	return file, offset
 }
 
@@ -601,6 +631,10 @@ func snippetFromRange(src []byte, highlightRange, snippetRange hcl.Range) *Diagn
 	var code strings.Builder
 	for sc.Scan() {
 		lineRange := sc.Range()
+		if lineRange.Start.Byte > snippetRange.End.Byte {
+			// No later line can overlap.
+			break
+		}
 		if lineRange.Overlaps(snippetRange) {
 			if codeStartByte == 0 && code.Len() == 0 {
 				codeStartByte = lineRange.Start.Byte
