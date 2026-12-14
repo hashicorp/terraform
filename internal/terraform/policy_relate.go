@@ -48,6 +48,14 @@ func (o *policyObject) read(path []string) policyRead {
 // readPath reads the values at path, with their origins in a plan. Every
 // value is its own origin, ADDRESS.KEYPATH, except those of a DELETE, which
 // are prior values.
+// readKeyPaths reads the key paths of the object's type.
+func (o *policyObject) readKeyPaths(paths [][]string) {
+	o.reads = make(map[string]policyRead, len(paths))
+	for _, path := range paths {
+		o.reads[strings.Join(path, ".")] = o.readPath(path)
+	}
+}
+
 func (o *policyObject) readPath(path []string) policyRead {
 	var read policyRead
 	if o.value == cty.NilVal {
@@ -244,11 +252,8 @@ func newPolicyRelations(trees []*proto.RelationshipTree, plan bool) *policyRelat
 }
 
 func (r *policyRelations) add(obj *policyObject) {
-	if r.keyPaths != nil {
-		obj.reads = make(map[string]policyRead, len(r.keyPaths[obj.typ]))
-		for _, path := range r.keyPaths[obj.typ] {
-			obj.reads[strings.Join(path, ".")] = obj.readPath(path)
-		}
+	if r.keyPaths != nil && obj.reads == nil {
+		obj.readKeyPaths(r.keyPaths[obj.typ])
 	}
 	r.objects[obj.typ] = append(r.objects[obj.typ], obj)
 	r.byID[obj.id] = obj
@@ -262,10 +267,7 @@ func (r *policyRelations) add(obj *policyObject) {
 func (r *policyRelations) finish(keyPaths map[policyTypeKey][][]string) {
 	for key, objs := range r.objects {
 		for _, obj := range objs {
-			obj.reads = make(map[string]policyRead, len(keyPaths[key]))
-			for _, path := range keyPaths[key] {
-				obj.reads[strings.Join(path, ".")] = obj.readPath(path)
-			}
+			obj.readKeyPaths(keyPaths[key])
 		}
 	}
 }

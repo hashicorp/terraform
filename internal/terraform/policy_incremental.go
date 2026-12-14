@@ -76,9 +76,17 @@ type policySubject struct {
 	// the policyIncremental's mu.
 	pending []*proto.Relation
 
+	// tops are the relations at the top of its tree. They're guarded by
+	// the policyIncremental's mu.
+	tops []*policyRelState
+
 	mu      sync.Mutex
 	started bool
 	latest  policy.EvaluationResponse
+	// reported is set once the walk reported the subject's result, which
+	// is final, and hookErr is what the hook returned.
+	reported bool
+	hookErr  error
 }
 
 type policyStateKey struct {
@@ -106,6 +114,9 @@ type policyRelState struct {
 	undecided    bool
 	completeness proto.Completeness
 	deferred     []string
+	// settled is set once the state and every state below it are closed,
+	// which they then stay.
+	settled bool
 
 	// parents are the members whose relations this is.
 	parents []policyRelParent
@@ -217,19 +228,20 @@ func (inc *policyIncremental) planned(ctx EvalContext, ps *policySubgraph, chang
 			schemas:    inc.run.Schemas,
 			overridden: policyOverriddenModules(ctx.Overrides()),
 		},
+		buffer: true,
 	}
+	// Building the objects is the costly part, and touches nothing shared.
+	c.addChange(change, nil)
 
 	inc.mu.Lock()
-	c.addChange(change, nil)
+	c.flush()
 	for _, s := range news {
 		inc.open(s)
 	}
 	touched := inc.takeTouched()
 	inc.mu.Unlock()
 
-	for _, s := range touched {
-		inc.refresh(s)
-	}
+	inc.refreshAll(ctx, touched)
 }
 
 // close closes a type once the walk can add no objects of it, after the
@@ -255,9 +267,7 @@ func (inc *policyIncremental) close(ctx EvalContext, ps *policySubgraph, typ str
 	inc.mu.Unlock()
 
 	if refresh {
-		for _, s := range touched {
-			inc.refresh(s)
-		}
+		inc.refreshAll(ctx, touched)
 	}
 }
 
@@ -269,14 +279,38 @@ func (inc *policyIncremental) closeAll(ctx EvalContext, ps *policySubgraph) {
 	}
 }
 
+// refreshAll refreshes subjects concurrently, as many at a time as the
+// policy semaphore allows: closing a type can settle the relations of
+// thousands of subjects.
+func (inc *policyIncremental) refreshAll(ctx EvalContext, subjects []*policySubject) {
+	sem := ctx.PolicySemaphore()
+	if sem == nil || len(subjects) < 2 {
+		for _, s := range subjects {
+			inc.refresh(s)
+		}
+		return
+	}
+	var wg sync.WaitGroup
+	for _, s := range subjects {
+		sem.Acquire()
+		wg.Go(func() {
+			defer sem.Release()
+			inc.refresh(s)
+		})
+	}
+	wg.Wait()
+}
+
 // refresh sends a subject its pending delta, and the subject itself on its
-// first call.
+// first call. If that was the subject's last delta, it reports the result
+// through the PolicyResult hook.
 func (inc *policyIncremental) refresh(s *policySubject) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	inc.mu.Lock()
 	delta := s.pending
 	s.pending = nil
+	final := !s.reported && inc.final(s)
 	inc.mu.Unlock()
 
 	if s.started && len(delta) == 0 {
@@ -284,20 +318,67 @@ func (inc *policyIncremental) refresh(s *policySubject) {
 	}
 	s.latest = s.in.evaluate(s.ctx, delta, proto.Phase_INCREMENTAL_PHASE, s.started)
 	s.started = true
+	if final {
+		s.reported = true
+		if !s.latest.Empty() {
+			s.hookErr = s.ctx.Hook(func(h Hook) (HookAction, error) {
+				return h.PolicyResult(s.in.addr.String(), s.latest)
+			})
+		}
+	}
 }
 
-// finish sends a subject its last delta after the walk, runs the
-// GETRESOURCES phase if its type has policies that call getresources, and
-// returns the merged result.
-func (inc *policyIncremental) finish(ctx EvalContext, s *policySubject, in *policyEvalInput) policy.EvaluationResponse {
+// final returns whether a subject's result is final: every relation of its
+// tree is closed, and its type has no policies that call getresources.
+// inc.mu must be held.
+func (inc *policyIncremental) final(s *policySubject) bool {
+	if policyTypeMatches(inc.run.Relationships.GetResourcesTypes, s.in.from.typ.typ) {
+		return false
+	}
+	for _, st := range s.tops {
+		if !st.settle() {
+			return false
+		}
+	}
+	return true
+}
+
+// settle returns whether the state and every state below it are closed.
+// inc.mu must be held.
+func (st *policyRelState) settle() bool {
+	if st.settled {
+		return true
+	}
+	if !st.errored && st.completeness == proto.Completeness_OPEN_COMPLETENESS {
+		return false
+	}
+	for _, m := range st.members {
+		for _, cs := range m.children {
+			if !cs.settle() {
+				return false
+			}
+		}
+	}
+	st.settled = true
+	return true
+}
+
+// finish returns a subject's result after the walk, and whether the walk
+// already reported it, with what the hook returned then. Otherwise, it sends
+// the subject its last delta and runs the GETRESOURCES phase if its type has
+// policies that call getresources.
+func (inc *policyIncremental) finish(ctx EvalContext, s *policySubject, in *policyEvalInput) (policy.EvaluationResponse, bool, error) {
 	inc.refresh(s)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.reported {
+		return s.latest, true, s.hookErr
+	}
 	result := s.latest
 	if policyTypeMatches(inc.run.Relationships.GetResourcesTypes, in.addr.Resource.Resource.Type) {
 		result = policy.MergeEvaluations(result, in.evaluate(ctx, nil, proto.Phase_GETRESOURCES_PHASE, true))
 	}
-	return result
+	return result, false, nil
 }
 
 func policyTypeMatches(patterns []string, typ string) bool {
@@ -326,6 +407,7 @@ func (inc *policyIncremental) open(s *policySubject) {
 	for _, node := range tree.Relationships {
 		st := inc.state(node, from)
 		st.subject = s
+		s.tops = append(s.tops, st)
 		s.pending = append(s.pending, st.snapshot())
 	}
 }

@@ -61,7 +61,11 @@ func (n *nodeResourcePolicy) Execute(ctx EvalContext, operation walkOperation) t
 
 	var result policy.EvaluationResponse
 	if s := pg.incr.subject(in.obj.Identifier()); s != nil {
-		result = pg.incr.finish(ctx, s, in)
+		var reported bool
+		var hookErr error
+		if result, reported, hookErr = pg.incr.finish(ctx, s, in); reported {
+			return diags.Append(hookErr)
+		}
 	} else {
 		var relations []*proto.Relation
 		if r := pg.walkRelations(); r != nil {

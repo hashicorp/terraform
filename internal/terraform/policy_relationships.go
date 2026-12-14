@@ -205,6 +205,33 @@ type policyCollector struct {
 	origins *policyOriginResolver
 
 	r *policyRelations
+
+	// buffer makes addChange collect its objects and errored types in objs
+	// and errored instead of adding them to r, so that it can run without
+	// holding r's lock. flush adds them.
+	buffer  bool
+	objs    []*policyObject
+	errored []policyTypeKey
+}
+
+// fail makes a type ERROR for relationships.
+func (c *policyCollector) fail(key policyTypeKey) {
+	if c.buffer {
+		c.errored = append(c.errored, key)
+		return
+	}
+	c.r.errored[key] = true
+}
+
+// flush adds what a buffering addChange collected to r.
+func (c *policyCollector) flush() {
+	for _, key := range c.errored {
+		c.r.errored[key] = true
+	}
+	for _, obj := range c.objs {
+		c.r.add(obj)
+	}
+	c.objs, c.errored = nil, nil
 }
 
 // collectPolicyRelations collects the instances of the walk that
@@ -358,11 +385,10 @@ func (c *policyCollector) schema(provider addrs.Provider, typeName string) provi
 // read from val and the given origins. If the registration fails, the
 // object's type is ERROR.
 func (c *policyCollector) add(key policyTypeKey, spec policyObjectSpec, attrs, prior cty.Value, schema *configschema.Block, origins map[string][]string) {
-	obj := c.ps.callbackObject(spec, attrs, prior, schema)
-	id, err := c.ctx.PolicyClient().RegisterObject(obj)
+	id, err := c.ctx.PolicyClient().RegisterObject(c.ps.callbackObject(spec, attrs, prior, schema))
 	if err != nil {
 		log.Printf("[WARN] policy: failed to encode %s for relationships: %s", spec.addr, err)
-		c.r.errored[key] = true
+		c.fail(key)
 		return
 	}
 	val := attrs
@@ -370,7 +396,7 @@ func (c *policyCollector) add(key policyTypeKey, spec policyObjectSpec, attrs, p
 		val = prior
 	}
 	val, _ = val.UnmarkDeep()
-	c.r.add(&policyObject{
+	obj := &policyObject{
 		id:       id,
 		addr:     spec.addr.String(),
 		typ:      key,
@@ -378,7 +404,13 @@ func (c *policyCollector) add(key policyTypeKey, spec policyObjectSpec, attrs, p
 		provider: spec.provider.String(),
 		value:    val,
 		origins:  origins,
-	})
+	}
+	if c.buffer {
+		obj.readKeyPaths(c.keyPaths[key])
+		c.objs = append(c.objs, obj)
+		return
+	}
+	c.r.add(obj)
 }
 
 // addChange adds the objects of a change of a current or deposed object: the
@@ -398,7 +430,7 @@ func (c *policyCollector) addChange(change *plans.ResourceInstanceChange, state 
 	schema := c.schema(change.ProviderAddr.Provider, addr.Resource.Resource.Type)
 	if schema.Body == nil {
 		log.Printf("[WARN] policy: no schema for %s in relationships", addr)
-		c.r.errored[key] = true
+		c.fail(key)
 		return
 	}
 	before := change.Before
@@ -420,7 +452,7 @@ func (c *policyCollector) addChange(change *plans.ResourceInstanceChange, state 
 	op, ok := policyChangeOperation(change.Action)
 	if !ok {
 		log.Printf("[WARN] policy: unexpected action %s for %s in relationships", change.Action, addr)
-		c.r.errored[key] = true
+		c.fail(key)
 		return
 	}
 
@@ -433,13 +465,13 @@ func (c *policyCollector) addChange(change *plans.ResourceInstanceChange, state 
 		}
 		if cur == nil {
 			log.Printf("[DEBUG] policy: no object for %s after apply; its type is ERROR for relationships", addr)
-			c.r.errored[key] = true
+			c.fail(key)
 			return
 		}
 		val, err := policyStateValue(cur, schema)
 		if err != nil {
 			log.Printf("[WARN] policy: failed to decode %s for relationships: %s", addr, err)
-			c.r.errored[key] = true
+			c.fail(key)
 			return
 		}
 		after = val

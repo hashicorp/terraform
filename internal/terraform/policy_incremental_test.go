@@ -15,8 +15,9 @@ import (
 
 // TestPolicyIncrementalEqualsBatch adds the same objects to an incremental
 // walk in many orders, opening subjects and closing types at random points,
-// and checks that each subject ends with the relations the batch builds, and
-// that no delta adds a member to a relation it already closed.
+// and checks that each subject ends with the relations the batch builds, that
+// no delta adds a member to a relation it already closed, and that a subject
+// is final only once it has all of them.
 func TestPolicyIncrementalEqualsBatch(t *testing.T) {
 	defs := []*proto.Relationship{
 		relDefinition("vm_net", "test_vm", "test_net", "net_id=id", "net_name=name&zone=zone"),
@@ -96,6 +97,12 @@ func TestPolicyIncrementalEqualsBatch(t *testing.T) {
 				got[s] = policyCheckedMerge(t, seed, got[s], s.pending)
 				s.pending = nil
 			}
+			for _, o := range opened {
+				s := subjects[o.id]
+				if inc.final(s) && !protobuf.Equal(&proto.RelatedResource{Relationships: got[s]}, &proto.RelatedResource{Relationships: want[o.id]}) {
+					t.Fatalf("seed %d: %s final with\n%v\nwant %v", seed, o.id, got[s], want[o.id])
+				}
+			}
 		}
 		openSome := func(all bool) {
 			for i := 0; i < len(added); i++ {
@@ -134,6 +141,9 @@ func TestPolicyIncrementalEqualsBatch(t *testing.T) {
 		drain()
 
 		for _, s := range specs {
+			if !inc.final(subjects[s.id]) {
+				t.Fatalf("seed %d: %s not final after the walk", seed, s.id)
+			}
 			got := got[subjects[s.id]]
 			if !protobuf.Equal(&proto.RelatedResource{Relationships: got}, &proto.RelatedResource{Relationships: want[s.id]}) {
 				t.Fatalf("seed %d: %s:\ngot  %v\nwant %v", seed, s.id, got, want[s.id])
