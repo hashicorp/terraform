@@ -264,7 +264,6 @@ func (c *CloudCommand) initPackagesCache() (string, error) {
 
 // Run runs the cloud command with the given arguments.
 func (c *CloudCommand) Run(args []string) int {
-	args = c.Meta.process(args)
 	return c.realRun(args, c.Meta.Streams.Stdout.File, c.Meta.Streams.Stderr.File)
 }
 
