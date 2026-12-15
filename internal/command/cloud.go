@@ -5,6 +5,7 @@ package command
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -71,10 +72,12 @@ var (
 )
 
 func (c *CloudCommand) realRun(args []string, stdout, stderr io.Writer) int {
+	var diags tfdiags.Diagnostics
+
 	common, args := arguments.ParseView(args)
 	c.View.Configure(common)
 
-	diags := c.initPlugin()
+	diags = diags.Append(c.initPlugin())
 	if diags.HasWarnings() || diags.HasErrors() {
 		c.View.Diagnostics(diags)
 	}
@@ -116,7 +119,8 @@ func (c *CloudCommand) realRun(args []string, stdout, stderr io.Writer) int {
 	// multiple versions are possible.
 	cloud1, ok := raw.(pluginshared.CustomPluginClient)
 	if !ok {
-		c.Ui.Error("If more than one cloudplugin versions are available, they need to be added to the cloud command. This is a bug in Terraform.")
+		diags = diags.Append(errors.New("If more than one cloudplugin versions are available, they need to be added to the cloud command. This is a bug in Terraform."))
+		c.View.Diagnostics(diags)
 		return ExitRPCError
 	}
 	return cloud1.Execute(args, stdout, stderr)
