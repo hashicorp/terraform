@@ -230,7 +230,9 @@ func TestInit_two_source_provider_download(t *testing.T) {
 				},
 			}
 
-			if code := c.Run(tc.flags); code != 0 {
+			args := []string{"-no-color"}
+			args = append(args, tc.flags...)
+			if code := c.Run(args); code != 0 {
 				t.Fatalf("bad: \n%s", done(t).All())
 			}
 
@@ -293,7 +295,9 @@ func TestInit_stateStoreProviderDownload(t *testing.T) {
 				},
 			}
 
-			if code := c.Run(tc.flags); code != 0 {
+			args := []string{"-no-color"}
+			args = append(args, tc.flags...)
+			if code := c.Run(args); code != 0 {
 				t.Fatalf("bad: \n%s", done(t).All())
 			}
 
@@ -331,7 +335,7 @@ func TestInit_cannotUsePreReleaseWithoutConfigConstraint(t *testing.T) {
 		},
 	}
 
-	args := []string{}
+	args := []string{"-no-color"}
 	if code := c.Run(args); code != 1 {
 		t.Fatalf("expected exit code 1, got: %d \n%s", code, done(t).All())
 	}
@@ -359,6 +363,7 @@ func TestInit_multipleArgs(t *testing.T) {
 	}
 
 	args := []string{
+		"-no-color",
 		"bad",
 		"bad",
 	}
@@ -1244,7 +1249,10 @@ func TestInit_backendCli_no_config_block(t *testing.T) {
 		},
 	}
 
-	args := []string{"-backend-config", "path=test"}
+	args := []string{
+		"-no-color",
+		"-backend-config", "path=test",
+	}
 	if code := c.Run(args); code != 0 {
 		t.Fatalf("got exit status %d; want 0\nstderr:\n%s\n\nstdout:\n%s", code, done(t).Stderr(), done(t).Stdout())
 	}
@@ -1426,7 +1434,10 @@ func TestInit_backendCloudInvalidOptions(t *testing.T) {
 				View: view,
 			},
 		}
-		args := []string{"-backend-config=anything"}
+		args := []string{
+			"-no-color",
+			"-backend-config=anything",
+		}
 		if code := c.Run(args); code == 0 {
 			t.Fatalf("unexpected success\n%s", done(t).Stdout())
 		}
@@ -1462,7 +1473,10 @@ Cloud configuration block in the root module.
 				View: view,
 			},
 		}
-		args := []string{"-reconfigure"}
+		args := []string{
+			"-no-color",
+			"-reconfigure",
+		}
 		if code := c.Run(args); code == 0 {
 			t.Fatalf("unexpected success\n%s", done(t).Stdout())
 		}
@@ -1498,7 +1512,10 @@ Cloud configuration settings.
 				View: view,
 			},
 		}
-		args := []string{"-reconfigure"}
+		args := []string{
+			"-no-color",
+			"-reconfigure",
+		}
 		if code := c.Run(args); code == 0 {
 			t.Fatalf("unexpected success\n%s", done(t).Stdout())
 		}
@@ -1526,7 +1543,10 @@ because activating HCP Terraform involves some additional steps.
 				View: view,
 			},
 		}
-		args := []string{"-migrate-state"}
+		args := []string{
+			"-no-color",
+			"-migrate-state",
+		}
 		if code := c.Run(args); code == 0 {
 			t.Fatalf("unexpected success\n%s", done(t).Stdout())
 		}
@@ -1562,7 +1582,10 @@ storage location is not configurable.
 				View: view,
 			},
 		}
-		args := []string{"-migrate-state"}
+		args := []string{
+			"-no-color",
+			"-migrate-state",
+		}
 		if code := c.Run(args); code == 0 {
 			t.Fatalf("unexpected success\n%s", done(t).Stdout())
 		}
@@ -1593,7 +1616,10 @@ prompts.
 				View: view,
 			},
 		}
-		args := []string{"-force-copy"}
+		args := []string{
+			"-no-color",
+			"-force-copy",
+		}
 		if code := c.Run(args); code == 0 {
 			t.Fatalf("unexpected success\n%s", done(t).Stdout())
 		}
@@ -1629,7 +1655,10 @@ storage location is not configurable.
 				View: view,
 			},
 		}
-		args := []string{"-force-copy"}
+		args := []string{
+			"-no-color",
+			"-force-copy",
+		}
 		code := c.Run(args)
 		testOutput := done(t)
 		if code == 0 {
@@ -1669,7 +1698,9 @@ func TestInit_cloudConfigColorTokensProcessed(t *testing.T) {
 		},
 	}
 
-	args := []string{}
+	args := []string{
+		"-no-color",
+	}
 	code := c.Run(args)
 	if code == 0 {
 		t.Fatalf("expected error, got success\n%s", done(t).Stdout())
@@ -2124,7 +2155,9 @@ func TestInit_providerSource(t *testing.T) {
 		Meta: m,
 	}
 
-	args := []string{}
+	args := []string{
+		"-no-color",
+	}
 	code := c.Run(args)
 	testOutput := done(t)
 	if code != 0 {
@@ -2325,6 +2358,7 @@ func TestInit_getUpgradePlugins(t *testing.T) {
 		}
 
 		args := []string{
+			"-no-color",
 			"-upgrade=false",
 		}
 		if code := c.Run(args); code != 0 {
@@ -2445,6 +2479,7 @@ func TestInit_getUpgradePlugins(t *testing.T) {
 		}
 
 		args := []string{
+			"-no-color",
 			"-upgrade=true",
 		}
 		if code := c.Run(args); code != 0 {
@@ -2615,6 +2650,7 @@ terraform {
 		}
 
 		args := []string{
+			"-no-color",
 			"-upgrade=true",
 			"-enable-pluggable-state-storage-experiment",
 		}
@@ -2766,6 +2802,7 @@ terraform {
 		}
 
 		args := []string{
+			"-no-color",
 			"-upgrade=true",
 			"-enable-pluggable-state-storage-experiment",
 		}
@@ -3764,7 +3801,10 @@ func TestInit_invalidSyntaxNoBackend(t *testing.T) {
 		Meta: m,
 	}
 
-	code := c.Run(nil)
+	args := []string{
+		"-no-color",
+	}
+	code := c.Run(args)
 	testOutput := done(t)
 	if code == 0 {
 		t.Fatalf("succeeded, but was expecting error\nstdout:\n%s\nstderr:\n%s", testOutput.Stdout(), testOutput.Stderr())
@@ -3793,7 +3833,10 @@ func TestInit_invalidSyntaxWithBackend(t *testing.T) {
 		Meta: m,
 	}
 
-	code := c.Run(nil)
+	args := []string{
+		"-no-color",
+	}
+	code := c.Run(args)
 	testOutput := done(t)
 	if code == 0 {
 		t.Fatalf("succeeded, but was expecting error\nstdout:\n%s\nstderr:\n%s", testOutput.Stdout(), testOutput.Stderr())
@@ -3822,7 +3865,10 @@ func TestInit_invalidSyntaxInvalidBackend(t *testing.T) {
 		Meta: m,
 	}
 
-	code := c.Run(nil)
+	args := []string{
+		"-no-color",
+	}
+	code := c.Run(args)
 	testOutput := done(t)
 	if code == 0 {
 		t.Fatalf("succeeded, but was expecting error\nstdout:\n%s\nstderr:\n%s", testOutput.Stdout(), testOutput.Stderr())
@@ -3854,7 +3900,10 @@ func TestInit_invalidSyntaxBackendAttribute(t *testing.T) {
 		Meta: m,
 	}
 
-	code := c.Run(nil)
+	args := []string{
+		"-no-color",
+	}
+	code := c.Run(args)
 	testOutput := done(t)
 	if code == 0 {
 		t.Fatalf("succeeded, but was expecting error\nstdout:\n%s\nstderr:\n%s", testOutput.Stdout(), testOutput.Stderr())
@@ -3955,7 +4004,9 @@ func TestInit_testsWithProvider(t *testing.T) {
 		},
 	}
 
-	args := []string{}
+	args := []string{
+		"-no-color",
+	}
 	code := c.Run(args)
 	testOutput := done(t)
 	if code == 0 {
@@ -4100,7 +4151,10 @@ func TestInit_stateStore_newWorkingDir_basic(t *testing.T) {
 			Meta: meta,
 		}
 
-		args := []string{"-enable-pluggable-state-storage-experiment=true"}
+		args := []string{
+			"-no-color",
+			"-enable-pluggable-state-storage-experiment=true",
+		}
 		code := c.Run(args)
 		testOutput := done(t)
 		if code != 0 {
@@ -4195,7 +4249,10 @@ Initializing provider plugins...
 			Meta: meta,
 		}
 
-		args := []string{"-enable-pluggable-state-storage-experiment=true"}
+		args := []string{
+			"-no-color",
+			"-enable-pluggable-state-storage-experiment=true",
+		}
 		code := c.Run(args)
 		testOutput := done(t)
 		if code != 1 {
@@ -4275,6 +4332,7 @@ Initializing provider plugins...
 		// If input is disabled users receive an error about the missing workspace
 		args := []string{
 			"-enable-pluggable-state-storage-experiment=true",
+			"-no-color",
 			"-input=false",
 		}
 		code := c.Run(args)
@@ -4346,6 +4404,7 @@ Initializing provider plugins...
 		}
 
 		args := []string{
+			"-no-color",
 			"-enable-pluggable-state-storage-experiment=true",
 		}
 		code := c.Run(args)
@@ -4600,6 +4659,7 @@ func TestInit_stateStore_newWorkingDir_partialConfiguration(t *testing.T) {
 		}
 
 		args := []string{
+			"-no-color",
 			"-enable-pluggable-state-storage-experiment=true",
 			fmt.Sprintf(`-backend-config=%s`, partialConfigPath), // override the `value` attr in the mock hashcorp/test's test_store store
 		}
@@ -4945,6 +5005,7 @@ func TestInit_stateStore_newWorkingDir_interactiveProviderApproval(t *testing.T)
 		}
 
 		args := []string{
+			"-no-color", // helps assert error text
 			"-enable-pluggable-state-storage-experiment=true",
 		}
 		code := c.Run(args)
@@ -5022,6 +5083,7 @@ func TestInit_stateStore_newWorkingDir_interactiveProviderApproval(t *testing.T)
 			"approve-provider-test-1.2.3": "no",
 		})
 		args := []string{
+			"-no-color", // helps assert error text
 			"-enable-pluggable-state-storage-experiment=true",
 		}
 		c.Meta.testingOverrides.UIInput = uiInput
@@ -5123,6 +5185,7 @@ func TestInit_stateStore_versionConstraintChildModule(t *testing.T) {
 	}
 
 	args := []string{
+		"-no-color",
 		"-enable-pluggable-state-storage-experiment",
 	}
 	code := c.Run(args)
@@ -5453,6 +5516,7 @@ func TestInit_stateStore_newWorkingDir_inAutomationProviderApproval(t *testing.T
 		depsfile.SaveLocksToFile(locks, lockFileName)
 
 		args := []string{
+			"-no-color", // helps assert error text
 			"-enable-pluggable-state-storage-experiment=true",
 			"-input=false", // Simulate running in automation where input is disabled
 			fmt.Sprintf("-state-provider-lock-file=%s", lockFileName),
@@ -5514,6 +5578,7 @@ func TestInit_stateStore_newWorkingDir_inAutomationProviderApproval(t *testing.T
 		}
 
 		args := []string{
+			"-no-color", // helps assert error text
 			"-enable-pluggable-state-storage-experiment=true",
 			"-input=false", // Simulate running in automation where input is disabled
 			//-state-provider-lock-file is not used, and there's no .terraform.lock.hcl file, so no locks are supplied for the state store provider
@@ -6041,6 +6106,7 @@ func TestInit_stateStore_configChanges(t *testing.T) {
 
 		// 1) When flag is missing
 		args := []string{
+			"-no-color", // helps assert error text
 			"-enable-pluggable-state-storage-experiment=true",
 			// missing -migrate-state flag
 		}
@@ -6068,6 +6134,7 @@ func TestInit_stateStore_configChanges(t *testing.T) {
 		c.Meta = meta
 
 		args = []string{
+			"-no-color", // helps assert error text
 			"-enable-pluggable-state-storage-experiment=true",
 			"-migrate-state",
 		}
@@ -6121,6 +6188,7 @@ func TestInit_stateStore_configChanges(t *testing.T) {
 		}
 
 		args := []string{
+			"-no-color", // helps assert error text
 			"-enable-pluggable-state-storage-experiment=true",
 			// Just a plan init command, which should return early due to a config change being detected
 		}
@@ -6179,6 +6247,7 @@ func TestInit_stateStore_changesDetected(t *testing.T) {
 		}
 
 		args := []string{
+			"-no-color", // helps assert error text
 			"-enable-pluggable-state-storage-experiment",
 		}
 		code := c.Run(args)
@@ -6221,6 +6290,7 @@ func TestInit_stateStore_changesDetected(t *testing.T) {
 		}
 
 		args := []string{
+			"-no-color", // helps assert error text
 			"-enable-pluggable-state-storage-experiment",
 		}
 		code := c.Run(args)
@@ -6284,6 +6354,7 @@ func TestInit_stateStore_changesDetected(t *testing.T) {
 		}
 
 		args := []string{
+			"-no-color", // helps assert error text
 			"-enable-pluggable-state-storage-experiment",
 		}
 		code := c.Run(args)
@@ -6326,6 +6397,7 @@ func TestInit_stateStore_changesDetected(t *testing.T) {
 		}
 
 		args := []string{
+			"-no-color", // helps assert error text
 			"-enable-pluggable-state-storage-experiment",
 		}
 		code := c.Run(args)
@@ -6373,6 +6445,7 @@ func TestInit_stateStore_changesDetected(t *testing.T) {
 		}
 
 		args := []string{
+			"-no-color", // helps assert error text
 			"-enable-pluggable-state-storage-experiment",
 		}
 		code := c.Run(args)
@@ -6576,6 +6649,7 @@ func TestInit_stateStore_unset(t *testing.T) {
 		}
 
 		args := []string{
+			"-no-color", // helps assert error text
 			"-enable-pluggable-state-storage-experiment=true",
 			"-force-copy",
 		}
@@ -6633,6 +6707,7 @@ func TestInit_stateStore_unset_withoutProviderRequirements(t *testing.T) {
 
 		// Init
 		args := []string{
+			"-no-color", // helps assert error text
 			"-enable-pluggable-state-storage-experiment=true",
 		}
 		code := c.Run(args)
@@ -6673,6 +6748,7 @@ func TestInit_stateStore_unset_withoutProviderRequirements(t *testing.T) {
 		}
 
 		args := []string{
+			"-no-color", // helps assert error text
 			"-enable-pluggable-state-storage-experiment=true",
 			"-force-copy",
 		}
@@ -6834,6 +6910,7 @@ func TestInit_stateStore_to_backend(t *testing.T) {
 		}
 
 		args := []string{
+			"-no-color", // helps assert error text
 			"-enable-pluggable-state-storage-experiment=true",
 			"-migrate-state",
 			"-force-copy",
@@ -7058,6 +7135,7 @@ func TestInit_backend_to_stateStore_singleWorkspace(t *testing.T) {
 		}
 
 		args := []string{
+			"-no-color", // helps assert error text
 			"-enable-pluggable-state-storage-experiment=true",
 			"-force-copy",
 		}
@@ -7178,6 +7256,7 @@ func TestInit_backend_to_stateStore_noState(t *testing.T) {
 		}
 
 		args := []string{
+			"-no-color", // helps assert error text
 			"-enable-pluggable-state-storage-experiment=true",
 			"-force-copy",
 		}
@@ -7333,6 +7412,7 @@ func TestInit_localBackend_to_stateStore(t *testing.T) {
 		}
 
 		args := []string{
+			"-no-color", // helps assert error text
 			"-enable-pluggable-state-storage-experiment=true",
 			"-force-copy",
 		}
@@ -7528,6 +7608,7 @@ func TestInit_backend_to_stateStore_multipleWorkspaces(t *testing.T) {
 		}
 
 		args := []string{
+			"-no-color", // helps assert error text
 			"-enable-pluggable-state-storage-experiment=true",
 			"-force-copy",
 			"-migrate-state",
@@ -7669,6 +7750,7 @@ func TestInit_cloud_to_stateStore(t *testing.T) {
 		}
 
 		args := []string{
+			"-no-color", // helps assert error text
 			"-enable-pluggable-state-storage-experiment=true",
 		}
 		code := c.Run(args)
@@ -7723,7 +7805,10 @@ func TestInit_configErrorsImpactingStateStore(t *testing.T) {
 	}
 
 	log.Printf("[TRACE] TestInit_configErrorsImpactingStateStore: init start")
-	args := []string{"-enable-pluggable-state-storage-experiment"}
+	args := []string{
+		"-no-color", // helps assert error text
+		"-enable-pluggable-state-storage-experiment",
+	}
 	code := initCmd.Run(args)
 	testOutput := done(t)
 	if code != 1 {
@@ -7763,7 +7848,10 @@ func TestInit_varValueWithoutConfig(t *testing.T) {
 		},
 	}
 
-	code := initCmd.Run([]string{"-var", "foo=bar"})
+	code := initCmd.Run([]string{
+		"-no-color", // helps assert error text
+		"-var", "foo=bar",
+	})
 	testOutput := done(t)
 	if code != 1 {
 		t.Fatalf("expected init to fail with code 1, got code %d: \n%s", code, testOutput.All())
@@ -7791,7 +7879,9 @@ func TestInit_invalidConfig(t *testing.T) {
 		},
 	}
 
-	code := initCmd.Run([]string{})
+	code := initCmd.Run([]string{
+		"-no-color", // helps assert error text
+	})
 	testOutput := done(t)
 	if code != 1 {
 		t.Fatalf("expected init to fail with code 1, got code %d: \n%s", code, testOutput.All())
