@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"slices"
 	"strings"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
@@ -575,8 +576,22 @@ func entityString(entity *openpgp.Entity) string {
 		keyID = entity.PrimaryKey.KeyIdString()
 	}
 
-	var names []string
+	// In PGP v6 identities are optional, so there can be none
+	if len(entity.Identities) == 0 {
+		return keyID
+	}
+
+	// sort for deterministic output
+	var identities []*openpgp.Identity
 	for _, identity := range entity.Identities {
+		identities = append(identities, identity)
+	}
+	slices.SortFunc(identities, func(a, b *openpgp.Identity) int {
+		return strings.Compare(a.Name, b.Name)
+	})
+
+	names := make([]string, 0, len(identities))
+	for _, identity := range identities {
 		names = append(names, identity.Name)
 	}
 
