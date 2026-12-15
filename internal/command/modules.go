@@ -32,7 +32,6 @@ func (c *ModulesCommand) Synopsis() string {
 
 func (c *ModulesCommand) Run(rawArgs []string) int {
 	// Parse global view arguments
-	rawArgs = c.Meta.process(rawArgs)
 	common, rawArgs := arguments.ParseView(rawArgs)
 	c.View.Configure(common)
 
