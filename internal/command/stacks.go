@@ -415,7 +415,6 @@ func (c *StacksCommand) storeStacksPluginPath(pluginCachePath string) error {
 
 // Run runs the stacks command with the given arguments.
 func (c *StacksCommand) Run(args []string) int {
-	args = c.Meta.process(args)
 	return c.realRun(args, c.Meta.Streams.Stdout.File, c.Meta.Streams.Stderr.File)
 }
 
