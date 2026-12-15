@@ -102,6 +102,30 @@ func TestContext2Plan_IndependentFindingBeforeTypeClose(t *testing.T) {
 	}
 }
 
+func TestContext2Plan_PlainPolicyPackOnlyStreamsWhenNegotiated(t *testing.T) {
+	mod := testModuleInline(t, map[string]string{"main.tf": `resource "test_net" "a" { name = "a" }`})
+	for _, updates := range []bool{false, true} {
+		t.Run(fmt.Sprint(updates), func(t *testing.T) {
+			client := relClient(t, policy.Relationships{Incremental: true, DetailUpdates: updates})
+			client.EvaluateFn = func(_ context.Context, req policy.EvaluationRequest[*proto.PolicyEvaluateResourceRequest_ResourceMetadata]) policy.EvaluationResponse {
+				if updates {
+					return policy.EvaluationResponse{Updates: &proto.PolicyEvaluateResourceResponse{
+						DetailDelta: true, Result: proto.EvaluateResult_ALLOW_EVALUATE_RESULT}}
+				}
+				return policy.EvaluationResponse{Overall: policy.AllowResult}
+			}
+			relPlan(t, mod, nil, &PlanOpts{Mode: plans.NormalMode, PolicyClient: client}, relationshipsTestProvider())
+			want := proto.Phase_ALL_PHASE
+			if updates {
+				want = proto.Phase_INCREMENTAL_PHASE
+			}
+			if len(client.EvaluateRequests) != 1 || client.EvaluateRequests[0].Phase != want {
+				t.Fatalf("plain-only pack: expected one %s evaluation, got %#v", want, client.EvaluateRequests)
+			}
+		})
+	}
+}
+
 func TestContext2Plan_IncrementalPolicyOutsideResourceParallelism(t *testing.T) {
 	t.Setenv("TF_POLICY_PARALLELISM", "1")
 	mod := testModuleInline(t, map[string]string{"main.tf": `
