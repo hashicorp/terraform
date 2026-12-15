@@ -59,7 +59,7 @@ func realMain() int {
 
 	var err error
 
-	err = openTelemetryInit()
+	otelShutdown, err := openTelemetryInit()
 	if err != nil {
 		// openTelemetryInit can only fail if Terraform was run with an
 		// explicit environment variable to enable telemetry collection,
@@ -68,6 +68,7 @@ func realMain() int {
 		Ui.Error(fmt.Sprintf("Unset environment variable %s if you don't intend to collect telemetry from Terraform.", openTelemetryExporterEnvVar))
 		return 1
 	}
+	defer otelShutdown()
 	var ctx context.Context
 	var otelSpan trace.Span
 	{

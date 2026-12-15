@@ -5,8 +5,13 @@ package terraform
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/hashicorp/terraform/internal/addrs"
 	"github.com/hashicorp/terraform/internal/checks"
@@ -168,8 +173,41 @@ func (w *ContextGraphWalker) EvalContext() EvalContext {
 
 func (w *ContextGraphWalker) Execute(ctx EvalContext, n GraphNodeExecutable) tfdiags.Diagnostics {
 	// Acquire a lock on the semaphore
+	waitStart := time.Now()
 	w.Context.parallelSem.Acquire()
 	defer w.Context.parallelSem.Release()
 
+	ctx, span := w.traceVertex(ctx, n, time.Since(waitStart))
+	defer span.End()
+
 	return n.Execute(ctx, w.Operation)
+}
+
+// traceVertex starts the span of a vertex execution in a traced walk, one
+// whose context carries a span. The returned EvalContext carries the vertex
+// span in its StopCtx so the spans the vertex starts (provider and policy
+// calls) nest under it.
+func (w *ContextGraphWalker) traceVertex(ctx EvalContext, n GraphNodeExecutable, wait time.Duration) (EvalContext, trace.Span) {
+	parent := ctx.StopCtx()
+	if !trace.SpanContextFromContext(parent).IsValid() {
+		return ctx, noop.Span{}
+	}
+	name := fmt.Sprintf("%T", n)
+	if nv, ok := n.(interface{ Name() string }); ok && nv.Name() != "" {
+		name = nv.Name()
+	}
+	spanCtx, span := tracer().Start(parent, name, trace.WithAttributes(
+		attribute.String("terraform.walk", w.Operation.String()),
+		attribute.String("terraform.node.type", fmt.Sprintf("%T", n)),
+		attribute.Int64("terraform.parallelism.wait_ms", wait.Milliseconds()),
+	))
+	if !span.IsRecording() {
+		return ctx, span
+	}
+	if bc, ok := ctx.(*BuiltinEvalContext); ok {
+		traced := *bc
+		traced.StopContext = spanCtx
+		ctx = &traced
+	}
+	return ctx, span
 }

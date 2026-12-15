@@ -5,8 +5,10 @@ package main
 
 import (
 	"context"
+	"log"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/hashicorp/terraform/version"
 	"go.opentelemetry.io/contrib/exporters/autoexport"
@@ -54,20 +56,31 @@ func init() {
 // means another relatively-heavy external dependency. OTLP happens to use
 // protocol buffers and gRPC, which Terraform would depend on for other reasons
 // anyway.
-func openTelemetryInit() error {
+// openTelemetryInit installs the exporter selected by the OTEL_* environment
+// variables and returns a function that flushes the spans still buffered,
+// which the caller must run before exiting.
+func openTelemetryInit() (func(), error) {
 	// We'll check the environment variable ourselves first, because the
 	// "autoexport" helper we're about to use is built under the assumption
 	// that exporting should always be enabled and so will expect to find
 	// an OTLP server on localhost if no environment variables are set at all.
 	if os.Getenv(openTelemetryExporterEnvVar) != "otlp" {
-		return nil // By default we just discard all telemetry calls
+		return func() {}, nil // By default we just discard all telemetry calls
 	}
 
-	otelResource := resource.NewWithAttributes(
-		semconv.SchemaURL,
-		semconv.ServiceNameKey.String("Terraform CLI"),
-		semconv.ServiceVersionKey.String(version.Version),
+	// OTEL_SERVICE_NAME and OTEL_RESOURCE_ATTRIBUTES override the defaults,
+	// as for any OpenTelemetry SDK.
+	otelResource, err := resource.Merge(
+		resource.NewWithAttributes(
+			semconv.SchemaURL,
+			semconv.ServiceNameKey.String("Terraform CLI"),
+			semconv.ServiceVersionKey.String(version.Version),
+		),
+		resource.Environment(),
 	)
+	if err != nil {
+		return nil, err
+	}
 
 	// If the environment variable was set to explicitly enable telemetry
 	// then we'll enable it, using the "autoexport" library to automatically
@@ -75,11 +88,13 @@ func openTelemetryInit() error {
 	// variables.
 	exp, err := autoexport.NewSpanExporter(context.Background())
 	if err != nil {
-		return err
+		return nil, err
 	}
-	sp := sdktrace.NewSimpleSpanProcessor(exp)
+	// A batch processor exports off the hot path; a plan emits a span per
+	// graph vertex and provider call, so exporting each one synchronously
+	// would distort the timings being traced.
 	provider := sdktrace.NewTracerProvider(
-		sdktrace.WithSpanProcessor(sp),
+		sdktrace.WithBatcher(exp),
 		sdktrace.WithResource(otelResource),
 	)
 	otel.SetTracerProvider(provider)
@@ -87,7 +102,13 @@ func openTelemetryInit() error {
 	pgtr := propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{})
 	otel.SetTextMapPropagator(pgtr)
 
-	return nil
+	return func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := provider.Shutdown(ctx); err != nil {
+			log.Printf("[WARN] Failed to flush telemetry: %s", err)
+		}
+	}, nil
 }
 
 // extractParentTraceContext returns a context that carries any trace context

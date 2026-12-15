@@ -4,6 +4,7 @@
 package terraform
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"slices"
@@ -12,6 +13,8 @@ import (
 	"github.com/hashicorp/hcl/v2"
 	tfaddr "github.com/hashicorp/terraform-registry-address"
 	"github.com/zclconf/go-cty/cty"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/hashicorp/terraform/internal/addrs"
 	"github.com/hashicorp/terraform/internal/checks"
@@ -709,6 +712,7 @@ func (n *NodeAbstractResourceInstance) refresh(ctx EvalContext, deposedKey state
 			Identity: state.Identity,
 		}
 	} else {
+		_, providerSpan := n.traceProviderCall(ctx, "ReadResource")
 		resp = provider.ReadResource(providers.ReadResourceRequest{
 			TypeName:           n.Addr.Resource.Resource.Type,
 			PriorState:         priorVal,
@@ -717,6 +721,7 @@ func (n *NodeAbstractResourceInstance) refresh(ctx EvalContext, deposedKey state
 			ClientCapabilities: ctx.ClientCapabilities(),
 			CurrentIdentity:    state.Identity,
 		})
+		providerSpan.End()
 
 		// If we don't support deferrals, but the provider reports a deferral and does not
 		// emit any error level diagnostics, we should emit an error.
@@ -1038,6 +1043,7 @@ func (n *NodeAbstractResourceInstance) plan(
 			}
 		}
 	} else {
+		_, providerSpan := n.traceProviderCall(ctx, "PlanResourceChange")
 		resp = provider.PlanResourceChange(providers.PlanResourceChangeRequest{
 			TypeName:           n.Addr.Resource.Resource.Type,
 			Config:             objchange.PrepareComputedBlocks(schema.Body, unmarkedConfigVal),
@@ -1049,6 +1055,7 @@ func (n *NodeAbstractResourceInstance) plan(
 			PriorIdentity:      priorIdentity,
 			PlannedPrivate:     plannedPrivate,
 		})
+		providerSpan.End()
 		// If we don't support deferrals, but the provider reports a deferral and does not
 		// emit any error level diagnostics, we should emit an error.
 		if resp.Deferred != nil && !deferralAllowed && !resp.Diagnostics.HasErrors() {
@@ -2735,6 +2742,7 @@ func (n *NodeAbstractResourceInstance) apply(
 		if change.Action == plans.Delete && plannedIdentity.IsNull() {
 			plannedIdentity = change.BeforeIdentity
 		}
+		_, providerSpan := n.traceProviderCall(ctx, "ApplyResourceChange")
 		resp = provider.ApplyResourceChange(providers.ApplyResourceChangeRequest{
 			TypeName:        n.Addr.Resource.Resource.Type,
 			PriorState:      unmarkedBefore,
@@ -2744,6 +2752,7 @@ func (n *NodeAbstractResourceInstance) apply(
 			ProviderMeta:    metaConfigVal,
 			PlannedIdentity: plannedIdentity,
 		})
+		providerSpan.End()
 
 		if !resp.NewIdentity.IsNull() {
 			diags = diags.Append(n.validateIdentityKnown(resp.NewIdentity))
@@ -3526,4 +3535,12 @@ func resourceLifecycleForget(config *configs.Resource) bool {
 		}
 	}
 	return false
+}
+
+// traceProviderCall starts the span of a provider call for the instance.
+func (n *NodeAbstractResourceInstance) traceProviderCall(ctx EvalContext, method string) (context.Context, trace.Span) {
+	return tracer().Start(ctx.StopCtx(), "provider."+method, trace.WithAttributes(
+		attribute.String("terraform.resource.address", n.Addr.String()),
+		attribute.String("terraform.resource.type", n.Addr.Resource.Resource.Type),
+	))
 }
