@@ -305,15 +305,20 @@ func (inc *policyIncremental) refresh(ctx EvalContext, s *policySubject) {
 	if s.started && len(delta) == 0 {
 		return
 	}
-	s.latest = s.in.evaluate(ctx, delta, proto.Phase_INCREMENTAL_PHASE, s.started)
+	result := s.in.evaluate(ctx, delta, proto.Phase_INCREMENTAL_PHASE, s.started)
 	s.started = true
-	if final {
-		s.reported = true
-		if !s.latest.Empty() {
-			s.hookErr = ctx.Hook(func(h Hook) (HookAction, error) {
-				return h.PolicyResult(s.in.addr.String(), s.latest)
-			})
-		}
+	if !final {
+		s.latest = result
+		return
+	}
+	// finish only needs the hook error for a reported subject. Don't retain
+	// the emitted policies, enforcements and diagnostic source ranges.
+	s.latest = policy.EvaluationResponse{}
+	s.reported = true
+	if !result.Empty() {
+		s.hookErr = ctx.Hook(func(h Hook) (HookAction, error) {
+			return h.PolicyResult(s.in.addr.String(), result)
+		})
 	}
 }
 
@@ -357,7 +362,7 @@ func (st *policyRelState) settle() bool {
 // workers have joined before this phase reads their results.
 func (inc *policyIncremental) finish(ctx EvalContext, s *policySubject, in *policyEvalInput) (policy.EvaluationResponse, bool, error) {
 	if s.reported {
-		return s.latest, true, s.hookErr
+		return policy.EvaluationResponse{}, true, s.hookErr
 	}
 	result := s.latest
 	if policyTypeMatches(inc.run.Relationships.GetResourcesTypes, in.addr.Resource.Resource.Type) {
