@@ -38,6 +38,11 @@ type SyncState struct {
 	state    *State
 	writable bool
 	lock     sync.RWMutex
+
+	// byConfig indexes the object addresses by configuration resource once
+	// the state is read-only, for ReadEachConfigResourceInstance. Lock
+	// drops it, since its caller may change the state directly.
+	byConfig map[addrs.UniqueKey][]addrs.AbsResourceInstanceObject
 }
 
 // Module returns a snapshot of the state of the module instance with the given
@@ -155,13 +160,15 @@ func ReadEachConfigResourceInstance[T any](syncState *SyncState, addr addrs.Conf
 		panic("ReadEachConfigResourceInstance on writable state")
 	}
 
-	addrs := syncState.state.allResourceInstanceObjectAddrs(func(objAddr addrs.AbsResourceInstanceObject) bool {
-		return objAddr.ResourceInstance.ConfigResource().Equal(addr)
-	})
+	objAddrs := syncState.configResourceObjects(addr)
 
 	return func(yield func(T) bool) {
-		for _, addr := range addrs {
+		for _, addr := range objAddrs {
 			val := syncState.state.ResourceInstance(addr.ResourceInstance)
+			if val == nil {
+				// Removed directly from the state since it was indexed.
+				continue
+			}
 			selected, ok := selector(addr.ResourceInstance, val)
 			if !ok {
 				continue
@@ -484,7 +491,30 @@ func (s *SyncState) RecordCheckResults(checkState *checks.State) {
 // accessors and mutators provided directly on SyncState.
 func (s *SyncState) Lock() *State {
 	s.lock.Lock()
+	s.byConfig = nil
 	return s.state
+}
+
+// configResourceObjects returns the addresses of the objects of the given
+// configuration resource. The state is read-only, so one pass indexes the
+// objects for every later call instead of each call scanning them all.
+func (s *SyncState) configResourceObjects(addr addrs.ConfigResource) []addrs.AbsResourceInstanceObject {
+	s.lock.RLock()
+	idx := s.byConfig
+	s.lock.RUnlock()
+	if idx == nil {
+		s.lock.Lock()
+		if s.byConfig == nil {
+			s.byConfig = make(map[addrs.UniqueKey][]addrs.AbsResourceInstanceObject)
+			for _, objAddr := range s.state.allResourceInstanceObjectAddrs(func(addrs.AbsResourceInstanceObject) bool { return true }) {
+				key := objAddr.ResourceInstance.ConfigResource().UniqueKey()
+				s.byConfig[key] = append(s.byConfig[key], objAddr)
+			}
+		}
+		idx = s.byConfig
+		s.lock.Unlock()
+	}
+	return idx[addr.UniqueKey()]
 }
 
 // Unlock releases a lock previously acquired by Lock, at which point the

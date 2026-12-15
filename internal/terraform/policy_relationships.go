@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync"
 
 	"github.com/zclconf/go-cty/cty"
 
@@ -41,6 +42,9 @@ type policyRunOpts struct {
 	// instance changes, copied before the walk because the apply walk removes
 	// changes from the working changes as it applies them.
 	AppliedChanges []*plans.ResourceInstanceChange
+	// applied indexes AppliedChanges by object for appliedChange.
+	applied     map[addrs.UniqueKey]*plans.ResourceInstanceChange
+	appliedOnce sync.Once
 
 	// Incremental is set in a normal plan if the plugin accepts phases:
 	// subjects are evaluated as the walk plans them, and their relations are
@@ -49,6 +53,22 @@ type policyRunOpts struct {
 	// Generation is the policy phase of an incremental walk's objects, which
 	// must be known before the walk plans them.
 	Generation uint64
+}
+
+// appliedChange returns the applied change of the given object, or nil.
+// Every getresources match of an apply looks one up, so the changes are
+// indexed once instead of each lookup scanning them all.
+func (r *policyRunOpts) appliedChange(addr addrs.AbsResourceInstance, key states.DeposedKey) *plans.ResourceInstanceChange {
+	r.appliedOnce.Do(func() {
+		r.applied = make(map[addrs.UniqueKey]*plans.ResourceInstanceChange, len(r.AppliedChanges))
+		for _, change := range r.AppliedChanges {
+			k := change.Addr.DeposedObject(change.DeposedKey).UniqueKey()
+			if _, ok := r.applied[k]; !ok {
+				r.applied[k] = change
+			}
+		}
+	})
+	return r.applied[addr.DeposedObject(key).UniqueKey()]
 }
 
 // relating returns true if the walk relates instances.

@@ -112,7 +112,7 @@ func getResourcesForPolicyCallback(ctx EvalContext, walkOperation walkOperation,
 						if inst.Current == nil {
 							return callback.Resource{}, false
 						}
-						rsc, err := inst.Current.Decode(schema)
+						val, err := pg.stateValue(inst.Current, schema)
 						if err != nil {
 							log.Printf("[ERROR] getresources: failed to decode resource %q: %v", addr, err)
 							return callback.Resource{}, false
@@ -131,7 +131,7 @@ func getResourcesForPolicyCallback(ctx EvalContext, walkOperation walkOperation,
 								}
 							}
 						}
-						return callback.Resource{Value: rsc.Value, Object: pg.callbackObject(spec, rsc.Value, prior, schema.Body)}, true
+						return callback.Resource{Value: val, Object: pg.callbackObject(spec, val, prior, schema.Body)}, true
 					})
 				} else {
 					// Read each config resource change from the plan, returning the corresponding cty.Value

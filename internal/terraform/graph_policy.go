@@ -11,6 +11,7 @@ import (
 
 	"github.com/hashicorp/terraform/internal/addrs"
 	"github.com/hashicorp/terraform/internal/plans"
+	"github.com/hashicorp/terraform/internal/providers"
 	"github.com/hashicorp/terraform/internal/states"
 )
 
@@ -45,6 +46,11 @@ type policySubgraph struct {
 	// incr evaluates subjects as the walk plans them, in an incremental
 	// plan walk; nil otherwise.
 	incr *policyIncremental
+
+	// decoded caches the values of state objects decoded for getresources
+	// in an apply, by object. The state is read-only by then, and every
+	// call would otherwise decode each candidate again.
+	decoded sync.Map
 }
 
 func newPolicySubgraph() *policySubgraph {
@@ -116,12 +122,21 @@ func (ps *policySubgraph) appliedChange(addr addrs.AbsResourceInstance, key stat
 	if ps.run == nil {
 		return nil
 	}
-	for _, change := range ps.run.AppliedChanges {
-		if change.DeposedKey == key && change.Addr.Equal(addr) {
-			return change
-		}
+	return ps.run.appliedChange(addr, key)
+}
+
+// stateValue returns the value of the given state object, decoded with the
+// given schema, which is that of the object's resource type.
+func (ps *policySubgraph) stateValue(obj *states.ResourceInstanceObjectSrc, schema providers.Schema) (cty.Value, error) {
+	if v, ok := ps.decoded.Load(obj); ok {
+		return v.(cty.Value), nil
 	}
-	return nil
+	dec, err := obj.Decode(schema)
+	if err != nil {
+		return cty.NilVal, err
+	}
+	ps.decoded.Store(obj, dec.Value)
+	return dec.Value, nil
 }
 
 func (ps *policySubgraph) evalGraph(span trace.Span) *Graph {
