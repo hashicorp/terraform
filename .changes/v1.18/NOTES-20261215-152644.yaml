@@ -1,0 +1,5 @@
+kind: NOTES
+body: Output containing more than 1 provider (signing) key identity may differ if the key contains multiple identities.
+time: 2026-12-15T15:26:44.825534Z
+custom:
+    Issue: "39630"

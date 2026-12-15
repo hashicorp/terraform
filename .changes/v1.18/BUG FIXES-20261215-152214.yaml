@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'providerauth: Display correct key IDs for newer PGP v6 (SHA-256) provider signing keys in output (such as during init).'
+time: 2026-12-15T15:22:14.944737Z
+custom:
+    Issue: "39630"
