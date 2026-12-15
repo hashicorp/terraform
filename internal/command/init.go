@@ -48,10 +48,15 @@ type InitCommand struct {
 	incompleteProviders []string
 }
 
-func (c *InitCommand) Run(args []string) int {
+func (c *InitCommand) Run(rawArgs []string) int {
 	var diags tfdiags.Diagnostics
-	args = c.Meta.process(args)
-	initArgs, initDiags := arguments.ParseInit(args, c.Meta.AllowExperimentalFeatures)
+
+	// Parse global view arguments
+	common, rawArgs := arguments.ParseView(rawArgs)
+	c.View.Configure(common)
+
+	// Parse command specific flags
+	initArgs, initDiags := arguments.ParseInit(rawArgs, c.Meta.AllowExperimentalFeatures)
 	diags = diags.Append(initDiags)
 
 	view := views.NewInit(initArgs.ViewType, c.View)
