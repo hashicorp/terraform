@@ -172,10 +172,13 @@ func (w *ContextGraphWalker) EvalContext() EvalContext {
 }
 
 func (w *ContextGraphWalker) Execute(ctx EvalContext, n GraphNodeExecutable) tfdiags.Diagnostics {
-	// Acquire a lock on the semaphore
 	waitStart := time.Now()
-	w.Context.parallelSem.Acquire()
-	defer w.Context.parallelSem.Release()
+	// The stream lives for the whole plan and bounds its RPCs separately.
+	// Holding a graph slot here would deadlock at -parallelism=1.
+	if _, stream := n.(*nodePolicyStream); !stream {
+		w.Context.parallelSem.Acquire()
+		defer w.Context.parallelSem.Release()
+	}
 
 	ctx, span := w.traceVertex(ctx, n, time.Since(waitStart))
 	defer span.End()

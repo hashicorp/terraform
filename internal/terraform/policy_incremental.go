@@ -4,6 +4,7 @@
 package terraform
 
 import (
+	"context"
 	"path"
 	"slices"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/hashicorp/terraform/internal/plans"
 	"github.com/hashicorp/terraform/internal/policy"
 	"github.com/hashicorp/terraform/internal/policy/proto"
+	"github.com/hashicorp/terraform/internal/states"
 	"github.com/hashicorp/terraform/internal/tfdiags"
 )
 
@@ -36,8 +38,16 @@ import (
 // subjects. policyMatches decides each relation, so the relations a subject
 // ends with are those the batch relations build.
 type policyIncremental struct {
-	run      *policyRunOpts
-	keyPaths map[policyTypeKey][][]string
+	run         *policyRunOpts
+	keyPaths    map[policyTypeKey][][]string
+	providerSem Semaphore
+
+	// Only the stream consumes events. Producers never wait for an RPC or
+	// a worker slot while holding a resource slot.
+	eventMu    sync.Mutex
+	events     []policyPlanEvent
+	wake       chan struct{}
+	inputsDone chan struct{}
 
 	mu sync.Mutex
 	// r are the objects added so far.
@@ -69,8 +79,7 @@ type policyIncremental struct {
 // policySubject is a subject of an incremental walk. Its calls are
 // serialized, so a relation's close always follows the relation's members.
 type policySubject struct {
-	ctx EvalContext
-	in  *policyEvalInput
+	in *policyEvalInput
 
 	// pending is the delta not sent yet, merged in order. It's guarded by
 	// the policyIncremental's mu.
@@ -80,7 +89,9 @@ type policySubject struct {
 	// the policyIncremental's mu.
 	tops []*policyRelState
 
-	mu      sync.Mutex
+	// working is guarded by inc.mu. While set, the worker takes further
+	// deltas for this subject before releasing it.
+	working bool
 	started bool
 	latest  policy.EvaluationResponse
 	// reported is set once the walk reported the subject's result, which
@@ -146,6 +157,8 @@ type policyStateGroup struct {
 func newPolicyIncremental(run *policyRunOpts) *policyIncremental {
 	inc := &policyIncremental{
 		run:           run,
+		wake:          make(chan struct{}, 1),
+		inputsDone:    make(chan struct{}),
 		keyPaths:      policyKeyPathsByType(run.Relationships),
 		r:             newPolicyRelations(run.Relationships.Trees, true),
 		closed:        make(map[string]bool),
@@ -204,17 +217,27 @@ func (inc *policyIncremental) subject(id string) *policySubject {
 	return inc.subjects[id]
 }
 
-// planned adds the objects of a planned change, makes subjects of them
-// unless subjects is false, and sends every subject they concern the delta.
-func (inc *policyIncremental) planned(ctx EvalContext, ps *policySubgraph, change *plans.ResourceInstanceChange, subjects bool) {
-	if change.Addr.Resource.Resource.Mode != addrs.ManagedResourceMode {
-		return
-	}
+// planned adds the objects of a planned change and records affected subjects.
+func (inc *policyIncremental) planned(ctx EvalContext, ps *policySubgraph, change *plans.ResourceInstanceChange) {
 	var news []*policySubject
-	if subjects {
+	if change.DeposedKey == states.NotDeposed {
 		for _, n := range policyNodesFromChange(change) {
 			if in, _ := n.prepare(ctx, walkPlan, ps); in != nil {
-				news = append(news, &policySubject{ctx: ctx, in: in})
+				// Unlike a graph vertex, the policy worker does not already
+				// own a resource slot when its plugin asks to read a data source.
+				read := in.callbacks.GetDataSource
+				in.callbacks.GetDataSource = func(c context.Context, target string, attrs cty.Value) (cty.Value, bool, error) {
+					select {
+					case inc.providerSem <- struct{}{}:
+						defer inc.providerSem.Release()
+					case <-c.Done():
+						return cty.NilVal, false, c.Err()
+					case <-ctx.StopCtx().Done():
+						return cty.NilVal, false, ctx.StopCtx().Err()
+					}
+					return read(c, target, attrs)
+				}
+				news = append(news, &policySubject{in: in})
 			}
 		}
 	}
@@ -238,18 +261,14 @@ func (inc *policyIncremental) planned(ctx EvalContext, ps *policySubgraph, chang
 	for _, s := range news {
 		inc.open(s)
 	}
-	touched := inc.takeTouched()
 	inc.mu.Unlock()
-
-	inc.refreshAll(ctx, touched)
 }
 
 // close closes a type once the walk can add no objects of it, after the
 // configuration resources of the type: it adds the objects of the type that
 // are only in state, e.g. those of instances that -target leaves out, and
-// settles the relations to the type. With refresh, it sends the subjects
-// whose relations reach it the delta.
-func (inc *policyIncremental) close(ctx EvalContext, ps *policySubgraph, typ string, refresh bool) {
+// settles the relations to the type.
+func (inc *policyIncremental) close(ctx EvalContext, ps *policySubgraph, typ string) {
 	inc.mu.Lock()
 	if inc.closed[typ] {
 		inc.mu.Unlock()
@@ -263,50 +282,20 @@ func (inc *policyIncremental) close(ctx EvalContext, ps *policySubgraph, typ str
 	ctx.State().Unlock()
 	c.checkExpandedInstances(changed, deferred, deferredResources, typ)
 	inc.closeType(typ)
-	touched := inc.takeTouched()
 	inc.mu.Unlock()
-
-	if refresh {
-		inc.refreshAll(ctx, touched)
-	}
 }
 
-// closeAll closes the types still open at the end of the walk. The subjects
-// get the delta when they finish.
+// closeAll closes types still open once the last producer has finished.
 func (inc *policyIncremental) closeAll(ctx EvalContext, ps *policySubgraph) {
 	for key := range inc.keyPaths {
-		inc.close(ctx, ps, key.typ, false)
+		inc.close(ctx, ps, key.typ)
 	}
-}
-
-// refreshAll refreshes subjects concurrently, as many at a time as the
-// policy semaphore allows: closing a type can settle the relations of
-// thousands of subjects.
-func (inc *policyIncremental) refreshAll(ctx EvalContext, subjects []*policySubject) {
-	sem := ctx.PolicySemaphore()
-	if sem == nil || len(subjects) < 2 {
-		for _, s := range subjects {
-			inc.refresh(s)
-		}
-		return
-	}
-	var wg sync.WaitGroup
-	for _, s := range subjects {
-		sem.Acquire()
-		wg.Go(func() {
-			defer sem.Release()
-			inc.refresh(s)
-		})
-	}
-	wg.Wait()
 }
 
 // refresh sends a subject its pending delta, and the subject itself on its
 // first call. If that was the subject's last delta, it reports the result
-// through the PolicyResult hook.
-func (inc *policyIncremental) refresh(s *policySubject) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// through the PolicyResult hook. Only one worker owns a subject at a time.
+func (inc *policyIncremental) refresh(ctx EvalContext, s *policySubject) {
 	inc.mu.Lock()
 	delta := s.pending
 	s.pending = nil
@@ -316,12 +305,12 @@ func (inc *policyIncremental) refresh(s *policySubject) {
 	if s.started && len(delta) == 0 {
 		return
 	}
-	s.latest = s.in.evaluate(s.ctx, delta, proto.Phase_INCREMENTAL_PHASE, s.started)
+	s.latest = s.in.evaluate(ctx, delta, proto.Phase_INCREMENTAL_PHASE, s.started)
 	s.started = true
 	if final {
 		s.reported = true
 		if !s.latest.Empty() {
-			s.hookErr = s.ctx.Hook(func(h Hook) (HookAction, error) {
+			s.hookErr = ctx.Hook(func(h Hook) (HookAction, error) {
 				return h.PolicyResult(s.in.addr.String(), s.latest)
 			})
 		}
@@ -364,13 +353,9 @@ func (st *policyRelState) settle() bool {
 }
 
 // finish returns a subject's result after the walk, and whether the walk
-// already reported it, with what the hook returned then. Otherwise, it sends
-// the subject its last delta and runs the GETRESOURCES phase if its type has
-// policies that call getresources.
+// already reported it, with what the hook returned then. All incremental
+// workers have joined before this phase reads their results.
 func (inc *policyIncremental) finish(ctx EvalContext, s *policySubject, in *policyEvalInput) (policy.EvaluationResponse, bool, error) {
-	inc.refresh(s)
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.reported {
 		return s.latest, true, s.hookErr
 	}
@@ -565,7 +550,7 @@ func (inc *policyIncremental) propagate(st *policyRelState, delta *proto.Relatio
 }
 
 func (inc *policyIncremental) touch(s *policySubject) {
-	if !inc.touchedSet[s] {
+	if !s.working && !inc.touchedSet[s] {
 		inc.touchedSet[s] = true
 		inc.touched = append(inc.touched, s)
 	}
@@ -722,7 +707,7 @@ func (n *nodePolicyCloseType) Name() string {
 
 func (n *nodePolicyCloseType) Execute(ctx EvalContext, op walkOperation) tfdiags.Diagnostics {
 	if ps := ctx.PolicyGraph(); ps != nil && ps.incr != nil {
-		ps.incr.close(ctx, ps, n.typ, true)
+		ps.incr.publish(policyPlanEvent{ctx: ctx, closeType: n.typ})
 	}
 	return nil
 }
@@ -735,8 +720,9 @@ func (n *nodePolicyCloseType) AlwaysRun() {}
 // relationships if the plugin accepts incremental evaluations. Without it,
 // types close at the end of the walk.
 type policyCloseTransformer struct {
-	PolicyClient policy.Client
-	Skip         bool
+	PolicyClient  policy.Client
+	Relationships *policy.Relationships
+	Skip          bool
 }
 
 var _ GraphTransformer = (*policyCloseTransformer)(nil)
@@ -745,12 +731,16 @@ func (t *policyCloseTransformer) Transform(g *Graph) error {
 	if t.PolicyClient == nil || t.Skip {
 		return nil
 	}
-	rels := t.PolicyClient.Relationships()
-	if !rels.Incremental {
+	rels := t.Relationships
+	if rels == nil {
+		clientRels := t.PolicyClient.Relationships()
+		rels = &clientRels
+	}
+	if !rels.Incremental || len(rels.Trees) == 0 {
 		return nil
 	}
 	closers := make(map[string]*nodePolicyCloseType)
-	for key := range policyKeyPathsByType(rels) {
+	for key := range policyKeyPathsByType(*rels) {
 		if closers[key.typ] == nil {
 			closers[key.typ] = &nodePolicyCloseType{typ: key.typ}
 			g.Add(closers[key.typ])
@@ -765,5 +755,15 @@ func (t *policyCloseTransformer) Transform(g *Graph) error {
 			g.Connect(n, v)
 		}
 	}
+	// Include orphans and type closes, not just configured instances. Both
+	// nodes precede nodePolicyEval, but neither delays a dependent resource.
+	end := &nodePolicyInputsDone{}
+	g.Add(end)
+	for v := range g.VerticesSeq() {
+		if _, closer := v.(GraphNodeCloseProvider); !closer && v != end {
+			g.Connect(end, v)
+		}
+	}
+	g.Add(&nodePolicyStream{})
 	return nil
 }

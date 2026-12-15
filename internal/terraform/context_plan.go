@@ -1097,6 +1097,7 @@ func (c *Context) planGraph(config *configs.Config, prevRunState *states.State, 
 			overridePreventDestroy:    opts.OverridePreventDestroy,
 			AllowRootEphemeralOutputs: opts.AllowRootEphemeralOutputs,
 			PolicyClient:              opts.PolicyClient,
+			PolicyRelationships:       opts.PolicyRelationships,
 		}).Build(addrs.RootModuleInstance)
 		return graph, walkPlan, diags
 	case plans.RefreshOnlyMode:

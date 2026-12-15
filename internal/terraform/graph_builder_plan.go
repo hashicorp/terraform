@@ -121,7 +121,8 @@ type PlanGraphBuilder struct {
 	// validation of the graph.
 	SkipGraphValidation bool
 
-	PolicyClient policy.Client
+	PolicyClient        policy.Client
+	PolicyRelationships *policy.Relationships
 
 	// If true, the graph builder will generate a query plan instead of a
 	// normal plan. This is used for the "terraform query" command.
@@ -314,8 +315,9 @@ func (b *PlanGraphBuilder) Steps() []GraphTransformer {
 
 		// Close the relationships' types for incremental policy evaluation.
 		&policyCloseTransformer{
-			PolicyClient: b.PolicyClient,
-			Skip:         b.Operation != walkPlan || b.queryPlan || b.skipPlanChanges,
+			PolicyClient:  b.PolicyClient,
+			Relationships: b.PolicyRelationships,
+			Skip:          b.Operation != walkPlan || b.queryPlan || b.skipPlanChanges,
 		},
 
 		// Request policy evaluation for resources.

@@ -631,8 +631,8 @@ func (n *NodeAbstractResourceInstance) writeChange(ctx EvalContext, change *plan
 	}
 
 	changes.AppendResourceInstanceChange(change)
-	if policyGraph := ctx.PolicyGraph(); policyGraph != nil && policyGraph.incr != nil && !n.preDestroyRefresh {
-		policyGraph.incr.planned(ctx, policyGraph, change, deposedKey == states.NotDeposed)
+	if pg := ctx.PolicyGraph(); pg != nil && pg.incr != nil && !n.preDestroyRefresh && change.Addr.Resource.Resource.Mode == addrs.ManagedResourceMode {
+		pg.incr.publish(policyPlanEvent{ctx: ctx, change: change.DeepCopy()})
 	}
 	if deposedKey == states.NotDeposed {
 		// add the change to the policy graph if it's not a pre-destroy refresh.

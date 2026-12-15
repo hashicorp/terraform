@@ -4,10 +4,13 @@
 package terraform
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/zclconf/go-cty/cty"
@@ -28,6 +31,101 @@ import (
 )
 
 const relTestSource = "registry.terraform.io/hashicorp/test"
+
+func TestContext2Plan_IncrementalPolicyOutsideResourceParallelism(t *testing.T) {
+	t.Setenv("TF_POLICY_PARALLELISM", "1")
+	mod := testModuleInline(t, map[string]string{"main.tf": `
+		resource "test_net" "a" { name = "a" }
+		resource "test_vm" "b" { net_id = test_net.a.id }
+	`})
+	p := relationshipsTestProvider()
+	bStarted := make(chan struct{})
+	releaseB := make(chan struct{})
+	p.PlanResourceChangeFn = func(r providers.PlanResourceChangeRequest) providers.PlanResourceChangeResponse {
+		if r.TypeName == "test_vm" {
+			close(bStarted)
+			<-releaseB
+		}
+		return providers.PlanResourceChangeResponse{PlannedState: r.ProposedNewState}
+	}
+	hook := new(testHook)
+	ctx := testContext2(t, &ContextOpts{Parallelism: 1, Hooks: []Hook{hook}, Providers: map[addrs.Provider]providers.Factory{
+		addrs.NewDefaultProvider("test"): testProviderFuncFixed(p),
+	}})
+	rels := relVMNet()
+	rels.Incremental = true
+	client := relClient(t, rels)
+	policyStarted := make(chan struct{})
+	releasePolicy := make(chan struct{})
+	callbackErr := make(chan error, 1)
+	client.EvaluateFn = func(c context.Context, req policy.EvaluationRequest[*proto.PolicyEvaluateResourceRequest_ResourceMetadata]) policy.EvaluationResponse {
+		if req.Phase == proto.Phase_INCREMENTAL_PHASE && !req.OmitSubject && req.Meta.Address == "test_net.a" {
+			close(policyStarted)
+			select {
+			case <-bStarted:
+				// B holds the only resource slot. Even a policy worker must
+				// wait for it for provider I/O, and that wait is cancellable.
+				cancelled, cancel := context.WithCancel(c)
+				cancel()
+				_, _, err := req.Callbacks.GetDataSource(cancelled, "test_info", cty.EmptyObjectVal)
+				callbackErr <- err
+			case <-releasePolicy:
+				return policy.EvaluationResponse{}
+			}
+			<-releasePolicy
+		}
+		if req.Meta.Address == "test_net.a" {
+			return policy.EvaluationResponse{Overall: policy.DenyResult}
+		}
+		return policy.EvaluationResponse{Overall: policy.AllowResult}
+	}
+	done := make(chan struct{})
+	var diags tfdiags.Diagnostics
+	go func() {
+		defer close(done)
+		_, diags = ctx.Plan(mod, states.NewState(), &PlanOpts{Mode: plans.NormalMode, PolicyClient: client})
+	}()
+	defer func() {
+		select {
+		case <-releaseB:
+		default:
+			close(releaseB)
+		}
+		close(releasePolicy)
+		select {
+		case <-done:
+			tfdiags.AssertNoErrors(t, diags)
+			if got := hook.PolicyResults["test_net.a"].Overall; got != policy.DenyResult {
+				t.Errorf("plan finished without A's final denial: %v", got)
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("plan did not drain its policy workers")
+		}
+	}()
+	for _, event := range []chan struct{}{policyStarted, bStarted} {
+		select {
+		case <-event:
+		case <-done:
+			t.Fatalf("plan finished before both A's policy and B's provider started: %s", diags.ErrWithWarnings())
+		case <-time.After(10 * time.Second):
+			t.Fatal("A's policy and B's provider could not run concurrently")
+		}
+	}
+	select {
+	case err := <-callbackErr:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("policy data source bypassed the resource budget: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("policy data source did not cancel its wait for the provider slot")
+	}
+	close(releaseB)
+	select {
+	case <-done:
+		t.Fatal("plan returned with A's verdict outstanding")
+	default:
+	}
+}
 
 // relDefinition returns a definition of the test provider. Each match is a
 // list of keys joined by "&", each key a key path and a value path joined by

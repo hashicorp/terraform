@@ -40,7 +40,6 @@ func (n *nodePolicyEval) DynamicExpand(ctx EvalContext) (*Graph, tfdiags.Diagnos
 	if inc := policyGraph.incr; inc != nil {
 		// The objects of an incremental walk have the generation they were
 		// sent with.
-		inc.closeAll(ctx, policyGraph)
 		policyGraph.lock.Lock()
 		policyGraph.relations = inc.r
 		policyGraph.lock.Unlock()

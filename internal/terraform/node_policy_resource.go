@@ -4,6 +4,7 @@
 package terraform
 
 import (
+	"fmt"
 	"log"
 
 	"github.com/hashicorp/terraform/internal/addrs"
@@ -12,6 +13,7 @@ import (
 	"github.com/hashicorp/terraform/internal/policy"
 	"github.com/hashicorp/terraform/internal/policy/callback"
 	"github.com/hashicorp/terraform/internal/policy/proto"
+	"github.com/hashicorp/terraform/internal/providers"
 	"github.com/hashicorp/terraform/internal/states"
 	"github.com/hashicorp/terraform/internal/tfdiags"
 	"github.com/zclconf/go-cty/cty"
@@ -117,9 +119,22 @@ func (n *nodeResourcePolicy) prepare(ctx EvalContext, operation walkOperation, p
 	}
 
 	providerAddr := n.ProviderAddr
-	provider, schema, err := getProvider(ctx, providerAddr)
-	if err != nil {
-		return nil, diags.Append(err)
+	var provider providers.Interface
+	var schema providers.ProviderSchema
+	if pg.incr != nil {
+		// The stream has no resource slot. Use the schema already loaded
+		// at setup rather than asking the provider for it again.
+		provider = ctx.Provider(providerAddr)
+		if provider == nil {
+			return nil, diags.Append(fmt.Errorf("provider %s not initialized", providerAddr))
+		}
+		schema = pg.run.Schemas.ProviderSchema(providerAddr.Provider)
+	} else {
+		var err error
+		provider, schema, err = getProvider(ctx, providerAddr)
+		if err != nil {
+			return nil, diags.Append(err)
+		}
 	}
 
 	modCfg := config.DescendantForInstance(n.ResourceAddr.Module)

@@ -231,5 +231,8 @@ func (c *Context) graphWalker(graph *Graph, operation walkOperation, opts *graph
 		provisionerSchemas:      make(map[string]*configschema.Block),
 	}
 
+	if inc := walker.PolicyGraph.incr; inc != nil {
+		inc.providerSem = c.parallelSem
+	}
 	return walker
 }
