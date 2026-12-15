@@ -127,6 +127,31 @@ func TestContext2Plan_IncrementalPolicyOutsideResourceParallelism(t *testing.T) 
 	}
 }
 
+func TestContext2Plan_IncrementalPolicyDrainsAfterProviderError(t *testing.T) {
+	mod := testModuleInline(t, map[string]string{"main.tf": `resource "test_net" "bad" { name = "bad" }`})
+	p := relationshipsTestProvider()
+	p.PlanResourceChangeFn = func(providers.PlanResourceChangeRequest) providers.PlanResourceChangeResponse {
+		return providers.PlanResourceChangeResponse{Diagnostics: tfdiags.Diagnostics{}.Append(errors.New("failed to plan bad network"))}
+	}
+	rels := relVMNet()
+	rels.Incremental = true
+	client := relClient(t, rels)
+	ctx := relContext(t, p)
+	done := make(chan tfdiags.Diagnostics, 1)
+	go func() {
+		_, diags := ctx.Plan(mod, states.NewState(), &PlanOpts{Mode: plans.NormalMode, PolicyClient: client})
+		done <- diags
+	}()
+	select {
+	case diags := <-done:
+		if !diags.HasErrors() || !strings.Contains(diags.Err().Error(), "failed to plan bad network") {
+			t.Fatalf("expected the provider's error, got %v", diags.Err())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a failed producer left the policy stream waiting for input")
+	}
+}
+
 // relDefinition returns a definition of the test provider. Each match is a
 // list of keys joined by "&", each key a key path and a value path joined by
 // "=", like "net_id=id&zone=name".
