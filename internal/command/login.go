@@ -5,8 +5,6 @@ package command
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -430,15 +428,7 @@ func (c *LoginCommand) interactiveGetTokenByCode(hostname svchost.Hostname, cred
 		return nil, diags
 	}
 
-	proofKey, proofKeyChallenge, err := c.proofKey()
-	if err != nil {
-		diags = diags.Append(tfdiags.Sourceless(
-			tfdiags.Error,
-			"Can't generate login request state",
-			fmt.Sprintf("Cannot generate random prrof key for login request: %s.", err),
-		))
-		return nil, diags
-	}
+	codeVerifier := oauth2.GenerateVerifier()
 
 	listener, callbackURL, err := c.listenerForCallback(clientConfig.MinPort, clientConfig.MaxPort)
 	if err != nil {
@@ -517,8 +507,7 @@ func (c *LoginCommand) interactiveGetTokenByCode(hostname svchost.Hostname, cred
 
 	authCodeURL := oauthConfig.AuthCodeURL(
 		reqState,
-		oauth2.SetAuthURLParam("code_challenge", proofKeyChallenge),
-		oauth2.SetAuthURLParam("code_challenge_method", "S256"),
+		oauth2.S256ChallengeOption(codeVerifier),
 	)
 
 	launchBrowserManually := false
@@ -556,7 +545,7 @@ func (c *LoginCommand) interactiveGetTokenByCode(hostname svchost.Hostname, cred
 	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, httpclient.New())
 	token, err := oauthConfig.Exchange(
 		ctx, code,
-		oauth2.SetAuthURLParam("code_verifier", proofKey),
+		oauth2.VerifierOption(codeVerifier),
 	)
 	if err != nil {
 		diags = diags.Append(tfdiags.Sourceless(
@@ -786,27 +775,6 @@ func (c *LoginCommand) listenerForCallback(minPort, maxPort uint16) (net.Listene
 	}
 
 	return nil, "", fmt.Errorf("no suitable TCP ports (between %d and %d) are available for the temporary OAuth callback server", minPort, maxPort)
-}
-
-func (c *LoginCommand) proofKey() (key, challenge string, err error) {
-	// Wel use a UUID-like string as the "proof key for code exchange" (PKCE)
-	// that will eventually authenticate our request to the token endpoint.
-	// Standard UUIDs are explicitly not suitable as secrets according to the
-	// UUID spec, but our go-uuid just generates totally random number sequences
-	// formatted in the conventional UUID syntax, so that concern does not
-	// apply here: this is just a 128-bit crypto-random number.
-	uu, err := uuid.GenerateUUID()
-	if err != nil {
-		return "", "", err
-	}
-
-	key = fmt.Sprintf("%s.%09d", uu, rand.Intn(999999999))
-
-	h := sha256.New()
-	h.Write([]byte(key))
-	challenge = base64.RawURLEncoding.EncodeToString(h.Sum(nil))
-
-	return key, challenge, nil
 }
 
 type loginCredentialsContext struct {
