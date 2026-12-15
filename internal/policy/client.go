@@ -259,6 +259,7 @@ func (c *client) Setup(ctx context.Context, req SetupRequest) SetupResponse {
 	protoReq := &proto.PolicySetupRequest{
 		ClientCapabilities: &proto.PolicySetupRequest_ClientCapabilities{
 			Relationships: true,
+			DetailUpdates: true,
 		},
 		SourceLocations: req.SourceLocations,
 		CallbackService: req.CallbackService,
@@ -285,6 +286,7 @@ func (c *client) Setup(ctx context.Context, req SetupRequest) SetupResponse {
 	c.relationships = Relationships{
 		Trees:             caps.GetRelationships(),
 		Incremental:       caps.GetIncremental(),
+		DetailUpdates:     caps.GetDetailUpdates(),
 		GetResourcesTypes: caps.GetGetresourcesTypes(),
 	}
 
@@ -376,6 +378,14 @@ func (c *client) EvaluateResource(ctx context.Context, req EvaluationRequest[*pr
 		}))
 	}
 
+	wantDelta := c.relationships.DetailUpdates && req.Phase == proto.Phase_INCREMENTAL_PHASE
+	if response.DetailDelta != wantDelta {
+		return EvaluationResponse{Overall: PolicyErrorResult, Diagnostics: Diagnostics{NewErrorDiagnostic(
+			"Unexpected policy response", "The response does not use the detail format negotiated during policy setup.", PolicyErrorResult)}}
+	}
+	if wantDelta {
+		return EvaluationResponse{Overall: ResultFromProto(response.Result), Updates: response}
+	}
 	return EvaluationFromProtoResponse(response.Result, response.PolicyDetails)
 }
 

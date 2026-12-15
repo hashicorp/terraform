@@ -102,7 +102,12 @@ func (c *Context) planPolicyRunOpts(config *configs.Config, prevRunState *states
 	if opts == nil || opts.Query || opts.PolicyClient == nil {
 		return nil, nil
 	}
-	if opts.PolicyRelationships == nil && len(opts.PolicyClient.Relationships().Trees) == 0 {
+	caps := opts.PolicyRelationships
+	if caps == nil {
+		clientCaps := opts.PolicyClient.Relationships()
+		caps = &clientCaps
+	}
+	if len(caps.Trees) == 0 && !(opts.Mode == plans.NormalMode && caps.Incremental && caps.DetailUpdates) {
 		return nil, nil
 	}
 	schemas, diags := c.Schemas(config, prevRunState)
@@ -110,7 +115,7 @@ func (c *Context) planPolicyRunOpts(config *configs.Config, prevRunState *states
 		return nil, diags
 	}
 	rels, diags := policyRelationships(opts.PolicyClient, opts.PolicyRelationships, schemas, opts.ProviderLocks)
-	if diags.HasErrors() || len(rels.Trees) == 0 {
+	if diags.HasErrors() {
 		return nil, diags
 	}
 	run := &policyRunOpts{

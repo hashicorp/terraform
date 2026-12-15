@@ -64,7 +64,7 @@ func newPolicySubgraphForRun(run *policyRunOpts) *policySubgraph {
 	if run.relating() && !run.Apply {
 		ps.configVals = make(map[string]cty.Value)
 	}
-	if run.relating() && run.Incremental {
+	if run != nil && run.Incremental {
 		ps.generation = run.Generation
 		ps.incr = newPolicyIncremental(run)
 	}

@@ -46,7 +46,8 @@ type Relationships struct {
 
 	// Incremental is set if the plugin accepts EvaluateResource calls in
 	// phases, with relations sent as deltas during the walk.
-	Incremental bool
+	Incremental   bool
+	DetailUpdates bool
 	// GetResourcesTypes are the resource type patterns ("*" wildcard) whose
 	// policies call getresources, which run after the walk.
 	GetResourcesTypes []string
@@ -195,6 +196,9 @@ type (
 
 	// EvaluationResponse contains response from a single Evaluate RPC request.
 	EvaluationResponse struct {
+		// Updates is present only for a negotiated incremental detail patch.
+		Updates     *proto.PolicyEvaluateResourceResponse
+		updateRange *hcl.Range
 		// Overall is a result of all enforcements evaluated in a single Evaluate RPC request.
 		Overall EvaluateResult
 
@@ -285,6 +289,9 @@ func (r EvaluationResponse) Empty() bool {
 // WithLocalRange returns a copy of the response with the local range set to the given value.
 // This value typically comes from the range of the terraform object being evaluated.
 func (r EvaluationResponse) WithLocalRange(localRange *hcl.Range) EvaluationResponse {
+	if r.Updates != nil {
+		r.updateRange = localRange
+	}
 	r.Diagnostics = r.Diagnostics.WithLocalRange(localRange)
 	for idx := range r.Enforcements {
 		r.Enforcements[idx].LocalRange = localRange
@@ -353,12 +360,12 @@ func MergeEvaluations(a, b EvaluationResponse) EvaluationResponse {
 	ret.Enforcements = append(slices.Clone(a.Enforcements), b.Enforcements...)
 	ret.Diagnostics = append(slices.Clone(a.Diagnostics), b.Diagnostics...)
 	ret.Policies = slices.Clone(a.Policies)
-	byAddr := make(map[string]*Policy, len(a.Policies))
+	byAddr := make(map[policyDetailKey]*Policy, len(a.Policies))
 	for _, p := range a.Policies {
-		byAddr[p.Address] = p
+		byAddr[policyDetailKey{p.Directory, p.Address}] = p
 	}
 	for _, p := range b.Policies {
-		if q, ok := byAddr[p.Address]; ok {
+		if q, ok := byAddr[policyDetailKey{p.Directory, p.Address}]; ok {
 			q.Result = worstResult(q.Result, p.Result)
 			p.Result = q.Result
 			continue

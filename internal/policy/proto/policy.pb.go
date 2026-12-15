@@ -711,7 +711,11 @@ type PolicyEvaluationDetail struct {
 	// EnforceResults contains results for each enforce block in the policy
 	EnforceResults []*EnforceBlockResult `protobuf:"bytes,7,rep,name=enforce_results,json=enforceResults,proto3" json:"enforce_results,omitempty"`
 	// Diagnostics contains policy-specific diagnostics
-	Diagnostics   []*Diagnostic `protobuf:"bytes,8,rep,name=diagnostics,proto3" json:"diagnostics,omitempty"`
+	Diagnostics []*Diagnostic `protobuf:"bytes,8,rep,name=diagnostics,proto3" json:"diagnostics,omitempty"`
+	// Neither another relationship delta nor GETRESOURCES can revise this detail.
+	Final bool `protobuf:"varint,9,opt,name=final,proto3" json:"final,omitempty"`
+	// In a delta response, remove the previous (file,address) detail.
+	Removed       bool `protobuf:"varint,10,opt,name=removed,proto3" json:"removed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -802,6 +806,20 @@ func (x *PolicyEvaluationDetail) GetDiagnostics() []*Diagnostic {
 	return nil
 }
 
+func (x *PolicyEvaluationDetail) GetFinal() bool {
+	if x != nil {
+		return x.Final
+	}
+	return false
+}
+
+func (x *PolicyEvaluationDetail) GetRemoved() bool {
+	if x != nil {
+		return x.Removed
+	}
+	return false
+}
+
 // EnforceBlockResult contains information about a single enforce block evaluation
 type EnforceBlockResult struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -818,7 +836,9 @@ type EnforceBlockResult struct {
 	// Snippet contains code snippet of the enforce block
 	Snippet *Snippet `protobuf:"bytes,6,opt,name=snippet,proto3" json:"snippet,omitempty"`
 	// BlockIndex contains the index of this enforce block within the policy
-	BlockIndex    int32 `protobuf:"varint,7,opt,name=block_index,json=blockIndex,proto3" json:"block_index,omitempty"`
+	BlockIndex int32 `protobuf:"varint,7,opt,name=block_index,json=blockIndex,proto3" json:"block_index,omitempty"`
+	// This enforcement's result, message and diagnostics cannot change this plan.
+	Final         bool `protobuf:"varint,8,opt,name=final,proto3" json:"final,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -902,6 +922,13 @@ func (x *EnforceBlockResult) GetBlockIndex() int32 {
 	return 0
 }
 
+func (x *EnforceBlockResult) GetFinal() bool {
+	if x != nil {
+		return x.Final
+	}
+	return false
+}
+
 // EvaluateResourceResponse is the message response for the EvaluateResource RPC.
 type PolicyEvaluateResourceResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -910,6 +937,9 @@ type PolicyEvaluateResourceResponse struct {
 	Result EvaluateResult `protobuf:"varint,1,opt,name=result,proto3,enum=proto.EvaluateResult" json:"result,omitempty"`
 	// PolicyDetails contains detailed information about each policy evaluation
 	PolicyDetails []*PolicyEvaluationDetail `protobuf:"bytes,2,rep,name=policy_details,json=policyDetails,proto3" json:"policy_details,omitempty"`
+	// The result is authoritative; details replace the previous entries by
+	// (file,address). An omitted detail is unchanged, not an implicit allow.
+	DetailDelta   bool `protobuf:"varint,3,opt,name=detail_delta,json=detailDelta,proto3" json:"detail_delta,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -956,6 +986,13 @@ func (x *PolicyEvaluateResourceResponse) GetPolicyDetails() []*PolicyEvaluationD
 		return x.PolicyDetails
 	}
 	return nil
+}
+
+func (x *PolicyEvaluateResourceResponse) GetDetailDelta() bool {
+	if x != nil {
+		return x.DetailDelta
+	}
+	return false
 }
 
 // EvaluateProviderRequest is the message body for the EvaluateProvider RPC.
@@ -1208,6 +1245,8 @@ type PolicySetupRequest_ClientCapabilities struct {
 	// The client fills EvaluateResource.relationships and serves
 	// CallbackService.GetResourcesByIdentifier.
 	Relationships bool `protobuf:"varint,1,opt,name=relationships,proto3" json:"relationships,omitempty"`
+	// Understands replacement/tombstone details and independently final findings.
+	DetailUpdates bool `protobuf:"varint,2,opt,name=detail_updates,json=detailUpdates,proto3" json:"detail_updates,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1245,6 +1284,13 @@ func (*PolicySetupRequest_ClientCapabilities) Descriptor() ([]byte, []int) {
 func (x *PolicySetupRequest_ClientCapabilities) GetRelationships() bool {
 	if x != nil {
 		return x.Relationships
+	}
+	return false
+}
+
+func (x *PolicySetupRequest_ClientCapabilities) GetDetailUpdates() bool {
+	if x != nil {
+		return x.DetailUpdates
 	}
 	return false
 }
@@ -1374,7 +1420,9 @@ type PolicySetupResponse_ServerCapabilities struct {
 	GetresourcesTypes []string `protobuf:"bytes,6,rep,name=getresources_types,json=getresourcesTypes,proto3" json:"getresources_types,omitempty"`
 	// The plugin accepts EvaluateResource phases and relation deltas: several
 	// calls for one identifier, each with the relations new since the last.
-	Incremental   bool `protobuf:"varint,7,opt,name=incremental,proto3" json:"incremental,omitempty"`
+	Incremental bool `protobuf:"varint,7,opt,name=incremental,proto3" json:"incremental,omitempty"`
+	// Both peers opted into detail updates for incremental evaluations.
+	DetailUpdates bool `protobuf:"varint,8,opt,name=detail_updates,json=detailUpdates,proto3" json:"detail_updates,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1440,6 +1488,13 @@ func (x *PolicySetupResponse_ServerCapabilities) GetGetresourcesTypes() []string
 func (x *PolicySetupResponse_ServerCapabilities) GetIncremental() bool {
 	if x != nil {
 		return x.Incremental
+	}
+	return false
+}
+
+func (x *PolicySetupResponse_ServerCapabilities) GetDetailUpdates() bool {
+	if x != nil {
+		return x.DetailUpdates
 	}
 	return false
 }
@@ -1764,29 +1819,31 @@ var File_policy_proto protoreflect.FileDescriptor
 
 const file_policy_proto_rawDesc = "" +
 	"\n" +
-	"\fpolicy.proto\x12\x05proto\x1a\x11diagnostics.proto\x1a\vtypes.proto\"\x99\x03\n" +
+	"\fpolicy.proto\x12\x05proto\x1a\x11diagnostics.proto\x1a\vtypes.proto\"\xc0\x03\n" +
 	"\x12PolicySetupRequest\x12]\n" +
 	"\x13client_capabilities\x18\x01 \x01(\v2,.proto.PolicySetupRequest.ClientCapabilitiesR\x12clientCapabilities\x12)\n" +
 	"\x10source_locations\x18\x02 \x03(\tR\x0fsourceLocations\x12)\n" +
 	"\x10callback_service\x18\x03 \x01(\rR\x0fcallbackService\x12G\n" +
-	"\ventitlement\x18\x04 \x01(\v2%.proto.PolicySetupRequest.EntitlementR\ventitlement\x1a:\n" +
+	"\ventitlement\x18\x04 \x01(\v2%.proto.PolicySetupRequest.EntitlementR\ventitlement\x1aa\n" +
 	"\x12ClientCapabilities\x12$\n" +
-	"\rrelationships\x18\x01 \x01(\bR\rrelationships\x1aI\n" +
+	"\rrelationships\x18\x01 \x01(\bR\rrelationships\x12%\n" +
+	"\x0edetail_updates\x18\x02 \x01(\bR\rdetailUpdates\x1aI\n" +
 	"\vEntitlement\x12\x12\n" +
 	"\x04host\x18\x01 \x01(\tR\x04host\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\x12\x10\n" +
-	"\x03org\x18\x03 \x01(\tR\x03org\"\xf3\x05\n" +
+	"\x03org\x18\x03 \x01(\tR\x03org\"\x9a\x06\n" +
 	"\x13PolicySetupResponse\x12^\n" +
 	"\x13server_capabilities\x18\x01 \x01(\v2-.proto.PolicySetupResponse.ServerCapabilitiesR\x12serverCapabilities\x123\n" +
 	"\vdiagnostics\x18\x02 \x03(\v2\x11.proto.DiagnosticR\vdiagnostics\x1aC\n" +
 	"\x16TerraformConfiguration\x12)\n" +
-	"\x10required_version\x18\x01 \x01(\tR\x0frequiredVersion\x1a\xc6\x03\n" +
+	"\x10required_version\x18\x01 \x01(\tR\x0frequiredVersion\x1a\xed\x03\n" +
 	"\x12ServerCapabilities\x12i\n" +
 	"\x0econfigurations\x18\x01 \x03(\v2A.proto.PolicySetupResponse.ServerCapabilities.ConfigurationsEntryR\x0econfigurations\x12=\n" +
 	"\rrelationships\x18\x04 \x03(\v2\x17.proto.RelationshipTreeR\rrelationships\x129\n" +
 	"\x18getresources_identifiers\x18\x05 \x01(\bR\x17getresourcesIdentifiers\x12-\n" +
 	"\x12getresources_types\x18\x06 \x03(\tR\x11getresourcesTypes\x12 \n" +
-	"\vincremental\x18\a \x01(\bR\vincremental\x1at\n" +
+	"\vincremental\x18\a \x01(\bR\vincremental\x12%\n" +
+	"\x0edetail_updates\x18\b \x01(\bR\rdetailUpdates\x1at\n" +
 	"\x13ConfigurationsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12G\n" +
 	"\x05value\x18\x02 \x01(\v21.proto.PolicySetupResponse.TerraformConfigurationR\x05value:\x028\x01J\x04\b\x03\x10\x04J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05R\x18relationship_definitionsR\x13relationship_usages\"\x9b\x01\n" +
@@ -1848,7 +1905,7 @@ const file_policy_proto_rawDesc = "" +
 	"\bmetadata\x18\x04 \x01(\v25.proto.PolicyEvaluateResourceRequest.ResourceMetadataR\bmetadata\x12/\n" +
 	"\x05attrs\x18\x05 \x01(\v2\x19.proto.ResourceAttributesR\x05attrs\x12:\n" +
 	"\vprior_attrs\x18\x06 \x01(\v2\x19.proto.ResourceAttributesR\n" +
-	"priorAttrs\"\xf7\x02\n" +
+	"priorAttrs\"\xa7\x03\n" +
 	"\x16PolicyEvaluationDetail\x12\x18\n" +
 	"\aaddress\x18\x01 \x01(\tR\aaddress\x12-\n" +
 	"\x06result\x18\x02 \x01(\x0e2\x15.proto.EvaluateResultR\x06result\x12\x12\n" +
@@ -1857,7 +1914,10 @@ const file_policy_proto_rawDesc = "" +
 	"\x0fpolicy_set_name\x18\x05 \x01(\tR\rpolicySetName\x124\n" +
 	"\x16policy_set_enforcement\x18\x06 \x01(\tR\x14policySetEnforcement\x12B\n" +
 	"\x0fenforce_results\x18\a \x03(\v2\x19.proto.EnforceBlockResultR\x0eenforceResults\x123\n" +
-	"\vdiagnostics\x18\b \x03(\v2\x11.proto.DiagnosticR\vdiagnostics\"\xac\x02\n" +
+	"\vdiagnostics\x18\b \x03(\v2\x11.proto.DiagnosticR\vdiagnostics\x12\x14\n" +
+	"\x05final\x18\t \x01(\bR\x05final\x12\x18\n" +
+	"\aremoved\x18\n" +
+	" \x01(\bR\aremoved\"\xc2\x02\n" +
 	"\x12EnforceBlockResult\x12-\n" +
 	"\x06result\x18\x01 \x01(\x0e2\x15.proto.EvaluateResultR\x06result\x12)\n" +
 	"\x10condition_passed\x18\x02 \x01(\bR\x0fconditionPassed\x12\x18\n" +
@@ -1866,10 +1926,12 @@ const file_policy_proto_rawDesc = "" +
 	"\vdiagnostics\x18\x05 \x03(\v2\x11.proto.DiagnosticR\vdiagnostics\x12(\n" +
 	"\asnippet\x18\x06 \x01(\v2\x0e.proto.SnippetR\asnippet\x12\x1f\n" +
 	"\vblock_index\x18\a \x01(\x05R\n" +
-	"blockIndex\"\x95\x01\n" +
+	"blockIndex\x12\x14\n" +
+	"\x05final\x18\b \x01(\bR\x05final\"\xb8\x01\n" +
 	"\x1ePolicyEvaluateResourceResponse\x12-\n" +
 	"\x06result\x18\x01 \x01(\x0e2\x15.proto.EvaluateResultR\x06result\x12D\n" +
-	"\x0epolicy_details\x18\x02 \x03(\v2\x1d.proto.PolicyEvaluationDetailR\rpolicyDetails\"\xd7\x02\n" +
+	"\x0epolicy_details\x18\x02 \x03(\v2\x1d.proto.PolicyEvaluationDetailR\rpolicyDetails\x12!\n" +
+	"\fdetail_delta\x18\x03 \x01(\bR\vdetailDelta\"\xd7\x02\n" +
 	"\x1dPolicyEvaluateProviderRequest\x12#\n" +
 	"\rprovider_type\x18\x01 \x01(\tR\fproviderType\x12/\n" +
 	"\x05attrs\x18\x02 \x01(\v2\x19.proto.ResourceAttributesR\x05attrs\x12Q\n" +

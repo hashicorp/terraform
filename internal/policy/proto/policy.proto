@@ -37,6 +37,8 @@ message PolicySetupRequest {
     // The client fills EvaluateResource.relationships and serves
     // CallbackService.GetResourcesByIdentifier.
     bool relationships = 1;
+    // Understands replacement/tombstone details and independently final findings.
+    bool detail_updates = 2;
   }
 
   // Entitlement carries the host, bearer token, and organization that the
@@ -92,6 +94,8 @@ message PolicySetupResponse {
     // The plugin accepts EvaluateResource phases and relation deltas: several
     // calls for one identifier, each with the relations new since the last.
     bool incremental = 7;
+    // Both peers opted into detail updates for incremental evaluations.
+    bool detail_updates = 8;
   }
 
   // service_capabilities will be populated by the server to indicate which
@@ -240,6 +244,10 @@ message PolicyEvaluationDetail {
 
   // Diagnostics contains policy-specific diagnostics
   repeated Diagnostic diagnostics = 8;
+  // Neither another relationship delta nor GETRESOURCES can revise this detail.
+  bool final = 9;
+  // In a delta response, remove the previous (file,address) detail.
+  bool removed = 10;
 }
 
 // EnforceBlockResult contains information about a single enforce block evaluation
@@ -264,6 +272,8 @@ message EnforceBlockResult {
 
   // BlockIndex contains the index of this enforce block within the policy
   int32 block_index = 7;
+  // This enforcement's result, message and diagnostics cannot change this plan.
+  bool final = 8;
 }
 
 // EvaluateResourceResponse is the message response for the EvaluateResource RPC.
@@ -274,6 +284,9 @@ message PolicyEvaluateResourceResponse {
 
   // PolicyDetails contains detailed information about each policy evaluation
   repeated PolicyEvaluationDetail policy_details = 2;
+  // The result is authoritative; details replace the previous entries by
+  // (file,address). An omitted detail is unchanged, not an implicit allow.
+  bool detail_delta = 3;
 }
 
 // EvaluateProviderRequest is the message body for the EvaluateProvider RPC.

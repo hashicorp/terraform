@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -31,6 +32,75 @@ import (
 )
 
 const relTestSource = "registry.terraform.io/hashicorp/test"
+
+type findingDisplay struct {
+	NilHook
+	mu     sync.Mutex
+	seen   map[string]int
+	denied chan struct{}
+}
+
+func (*findingDisplay) IncrementalPolicyDisplay() {}
+func (h *findingDisplay) PolicyResult(addr string, resp policy.EvaluationResponse) (HookAction, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, p := range resp.Policies {
+		key := addr + ":" + p.Address
+		h.seen[key]++
+		if key == "test_net.a:retention" && p.Result == policy.DenyResult && h.seen[key] == 1 {
+			close(h.denied)
+		}
+	}
+	return HookActionContinue, nil
+}
+
+func TestContext2Plan_IndependentFindingBeforeTypeClose(t *testing.T) {
+	mod := testModuleInline(t, map[string]string{"main.tf": `
+		resource "test_net" "a" { name = "a" }
+		resource "test_vm" "b" { net_id = test_net.a.id }
+	`})
+	display := &findingDisplay{seen: map[string]int{}, denied: make(chan struct{})}
+	aggregate := new(testHook)
+	p := relationshipsTestProvider()
+	p.PlanResourceChangeFn = func(r providers.PlanResourceChangeRequest) providers.PlanResourceChangeResponse {
+		if r.TypeName == "test_vm" {
+			select {
+			case <-display.denied:
+			case <-time.After(5 * time.Second):
+				return providers.PlanResourceChangeResponse{Diagnostics: tfdiags.Diagnostics{}.Append(errors.New("independent finding waited for related VM"))}
+			}
+		}
+		return providers.PlanResourceChangeResponse{PlannedState: r.ProposedNewState}
+	}
+	ctx := testContext2(t, &ContextOpts{Parallelism: 1, Hooks: []Hook{display, aggregate},
+		Providers: map[addrs.Provider]providers.Factory{addrs.NewDefaultProvider("test"): testProviderFuncFixed(p)}})
+	rels := relVMNet()
+	rels.Incremental, rels.DetailUpdates = true, true
+	client := relClient(t, rels)
+	client.EvaluateFn = func(_ context.Context, req policy.EvaluationRequest[*proto.PolicyEvaluateResourceRequest_ResourceMetadata]) policy.EvaluationResponse {
+		const allow = proto.EvaluateResult_ALLOW_EVALUATE_RESULT
+		const deny = proto.EvaluateResult_DENY_EVALUATE_RESULT
+		u := &proto.PolicyEvaluateResourceResponse{DetailDelta: true, Result: allow}
+		if req.Object.Address == "test_net.a" {
+			u.Result = deny
+			if !req.OmitSubject {
+				u.PolicyDetails = append(u.PolicyDetails, &proto.PolicyEvaluationDetail{Address: "retention", Result: deny, Final: true,
+					EnforceResults: []*proto.EnforceBlockResult{{BlockIndex: 0, Result: deny, Final: true}}})
+			}
+			u.PolicyDetails = append(u.PolicyDetails, &proto.PolicyEvaluationDetail{Address: "vm_relation", Result: allow})
+		}
+		return policy.EvaluationResponse{Updates: u}
+	}
+	_, diags := ctx.Plan(mod, states.NewState(), &PlanOpts{Mode: plans.NormalMode, PolicyClient: client})
+	tfdiags.AssertNoErrors(t, diags)
+	if display.seen["test_net.a:retention"] != 1 || display.seen["test_net.a:vm_relation"] != 1 {
+		t.Fatalf("display lost or duplicated a finding: %v", display.seen)
+	}
+	full := aggregate.PolicyResults["test_net.a"]
+	if full.Overall != policy.DenyResult || len(full.Policies) != 2 {
+		t.Fatalf("aggregate hook did not receive complete, denied result: %#v", full)
+	}
+}
 
 func TestContext2Plan_IncrementalPolicyOutsideResourceParallelism(t *testing.T) {
 	t.Setenv("TF_POLICY_PARALLELISM", "1")

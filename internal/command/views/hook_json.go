@@ -50,6 +50,8 @@ type jsonHook struct {
 	periodicUiTimer time.Duration
 }
 
+func (*jsonHook) IncrementalPolicyDisplay() {}
+
 func (h *jsonHook) PolicyResult(addr string, resp policy.EvaluationResponse) (terraform.HookAction, error) {
 	h.view.PolicyResult(addr, resp)
 	return terraform.HookActionContinue, nil

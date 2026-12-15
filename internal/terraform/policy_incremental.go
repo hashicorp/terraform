@@ -5,6 +5,7 @@ package terraform
 
 import (
 	"context"
+	"errors"
 	"path"
 	"slices"
 	"strings"
@@ -94,6 +95,7 @@ type policySubject struct {
 	working bool
 	started bool
 	latest  policy.EvaluationResponse
+	stream  *policy.StreamResults
 	// reported is set once the walk reported the subject's result, which
 	// is final, and hookErr is what the hook returned.
 	reported bool
@@ -307,6 +309,20 @@ func (inc *policyIncremental) refresh(ctx EvalContext, s *policySubject) {
 	}
 	result := s.in.evaluate(ctx, delta, proto.Phase_INCREMENTAL_PHASE, s.started)
 	s.started = true
+	if inc.run.Relationships.DetailUpdates {
+		if s.stream == nil {
+			s.stream = &policy.StreamResults{}
+		}
+		early := s.stream.Apply(result, !final)
+		if !final {
+			s.hookErr = errors.Join(s.hookErr, s.notify(ctx, early, nil))
+			return
+		}
+		full := s.stream.Snapshot()
+		s.hookErr = errors.Join(s.hookErr, s.notify(ctx, s.stream.Remaining(full), &full))
+		s.reported, s.stream = true, nil
+		return
+	}
 	if !final {
 		s.latest = result
 		return
@@ -320,6 +336,27 @@ func (inc *policyIncremental) refresh(ctx EvalContext, s *policySubject) {
 			return h.PolicyResult(s.in.addr.String(), result)
 		})
 	}
+}
+
+// Partial display is opt-in. Accounting, enforcement and other hooks must
+// never mistake an assertion-level finding for a complete subject result.
+type incrementalPolicyDisplay interface{ IncrementalPolicyDisplay() }
+
+func (s *policySubject) notify(ctx EvalContext, display policy.EvaluationResponse, full *policy.EvaluationResponse) error {
+	hasDisplay := len(display.Policies)+len(display.Diagnostics)+len(display.Enforcements) > 0
+	if !hasDisplay && (full == nil || full.Empty()) {
+		return nil
+	}
+	return ctx.Hook(func(h Hook) (HookAction, error) {
+		if _, ok := h.(incrementalPolicyDisplay); ok {
+			if hasDisplay && (full == nil || !full.Empty()) {
+				return h.PolicyResult(s.in.addr.String(), display)
+			}
+		} else if full != nil && !full.Empty() {
+			return h.PolicyResult(s.in.addr.String(), *full)
+		}
+		return HookActionContinue, nil
+	})
 }
 
 // final returns whether a subject's result is final: every relation of its
@@ -365,8 +402,14 @@ func (inc *policyIncremental) finish(ctx EvalContext, s *policySubject, in *poli
 		return policy.EvaluationResponse{}, true, s.hookErr
 	}
 	result := s.latest
+	if s.stream != nil {
+		result = s.stream.Snapshot()
+	}
 	if policyTypeMatches(inc.run.Relationships.GetResourcesTypes, in.addr.Resource.Resource.Type) {
 		result = policy.MergeEvaluations(result, in.evaluate(ctx, nil, proto.Phase_GETRESOURCES_PHASE, true))
+	}
+	if s.stream != nil {
+		return policy.EvaluationResponse{}, true, errors.Join(s.hookErr, s.notify(ctx, s.stream.Remaining(result), &result))
 	}
 	return result, false, nil
 }
@@ -741,7 +784,7 @@ func (t *policyCloseTransformer) Transform(g *Graph) error {
 		clientRels := t.PolicyClient.Relationships()
 		rels = &clientRels
 	}
-	if !rels.Incremental || len(rels.Trees) == 0 {
+	if !rels.Incremental || (len(rels.Trees) == 0 && !rels.DetailUpdates) {
 		return nil
 	}
 	closers := make(map[string]*nodePolicyCloseType)
