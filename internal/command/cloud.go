@@ -5,6 +5,7 @@ package command
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -19,6 +20,7 @@ import (
 	"github.com/hashicorp/go-plugin"
 	"github.com/hashicorp/terraform/internal/cloud"
 	"github.com/hashicorp/terraform/internal/cloudplugin/cloudplugin1"
+	"github.com/hashicorp/terraform/internal/command/arguments"
 	"github.com/hashicorp/terraform/internal/logging"
 	"github.com/hashicorp/terraform/internal/pluginshared"
 	"github.com/hashicorp/terraform/internal/tfdiags"
@@ -70,9 +72,12 @@ var (
 )
 
 func (c *CloudCommand) realRun(args []string, stdout, stderr io.Writer) int {
-	args = c.Meta.process(args)
+	var diags tfdiags.Diagnostics
 
-	diags := c.initPlugin()
+	common, args := arguments.ParseView(args)
+	c.View.Configure(common)
+
+	diags = diags.Append(c.initPlugin())
 	if diags.HasWarnings() || diags.HasErrors() {
 		c.View.Diagnostics(diags)
 	}
@@ -114,7 +119,8 @@ func (c *CloudCommand) realRun(args []string, stdout, stderr io.Writer) int {
 	// multiple versions are possible.
 	cloud1, ok := raw.(pluginshared.CustomPluginClient)
 	if !ok {
-		c.Ui.Error("If more than one cloudplugin versions are available, they need to be added to the cloud command. This is a bug in Terraform.")
+		diags = diags.Append(errors.New("If more than one cloudplugin versions are available, they need to be added to the cloud command. This is a bug in Terraform."))
+		c.View.Diagnostics(diags)
 		return ExitRPCError
 	}
 	return cloud1.Execute(args, stdout, stderr)
@@ -264,7 +270,6 @@ func (c *CloudCommand) initPackagesCache() (string, error) {
 
 // Run runs the cloud command with the given arguments.
 func (c *CloudCommand) Run(args []string) int {
-	args = c.Meta.process(args)
 	return c.realRun(args, c.Meta.Streams.Stdout.File, c.Meta.Streams.Stderr.File)
 }
 
