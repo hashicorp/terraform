@@ -79,6 +79,8 @@ var (
 )
 
 func (c *StacksCommand) realRun(rawArgs []string, stdout, stderr io.Writer) int {
+	var diags tfdiags.Diagnostics
+
 	common, rawArgs := arguments.ParseView(rawArgs)
 	c.View.Configure(common)
 
@@ -87,12 +89,13 @@ func (c *StacksCommand) realRun(rawArgs []string, stdout, stderr io.Writer) int 
 	if args.PluginCacheDirOverride != "" {
 		err := c.storeStacksPluginPath(path.Join(args.PluginCacheDirOverride, StacksPluginDataDir))
 		if err != nil {
-			c.Ui.Error(fmt.Sprintf("Error storing cached stacks plugin path: %s\n", err))
+			diags = diags.Append(fmt.Errorf("Error storing cached stacks plugin path: %w\n", err))
+			c.View.Diagnostics(diags)
 			return 1
 		}
 	}
 
-	diags := c.initPlugin()
+	diags = diags.Append(c.initPlugin())
 	if diags.HasWarnings() || diags.HasErrors() {
 		c.View.Diagnostics(diags)
 	}
@@ -136,7 +139,8 @@ func (c *StacksCommand) realRun(rawArgs []string, stdout, stderr io.Writer) int 
 	// multiple versions are possible.
 	stacks1, ok := raw.(pluginshared.CustomPluginClient)
 	if !ok {
-		c.Ui.Error("If more than one stacksplugin versions are available, they need to be added to the stacks command. This is a bug in Terraform.")
+		diags = diags.Append(errors.New("If more than one stacksplugin versions are available, they need to be added to the stacks command. This is a bug in Terraform."))
+		c.View.Diagnostics(diags)
 		return ExitRPCError
 	}
 
