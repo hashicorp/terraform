@@ -674,6 +674,16 @@ func TestEntityString(t *testing.T) {
 			testAuthorEccKeyId + " Terraform Testing <terraform+testing@hashicorp.com>",
 		},
 		{
+			"testAuthorV6RSAKeyArmor",
+			testReadArmoredEntity(t, testAuthorV6RSAKeyArmor),
+			testAuthorV6RSAKeyId + " Terraform Testing, <terraform+testing@hashicorp.com>",
+		},
+		{
+			"testAuthorV6ECCKeyArmor",
+			testReadArmoredEntity(t, testAuthorV6EccKeyArmor),
+			testAuthorV6EccKeyId + " Terraform Testing, <terraform+testing@hashicorp.com>",
+		},
+		{
 			"testAuthorKeyArmor",
 			testReadArmoredEntity(t, testAuthorKeyArmor),
 			testAuthorKeyID + " Terraform Testing (plugin/discovery/) <terraform+testing@hashicorp.com>",
