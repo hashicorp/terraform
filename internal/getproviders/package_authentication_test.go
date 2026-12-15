@@ -704,7 +704,7 @@ func TestEntityString(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			actual := entityString(tt.entity)
 			if actual != tt.expected {
-				t.Errorf("expected %s, actual %s", tt.expected, actual)
+				t.Errorf("\nexpected: %s\n  actual: %s", tt.expected, actual)
 			}
 		})
 	}
