@@ -438,6 +438,7 @@ func TestStateMv_backupAndBackupOutOptionsWithNonLocalBackend(t *testing.T) {
 		}
 
 		args := []string{
+			"-no-color", // help with error assertion below
 			"-backup", backupPath,
 			"test_instance.foo",
 			"test_instance.bar",
@@ -484,6 +485,7 @@ on a local state file only. You must specify a local state file with the
 		}
 
 		args := []string{
+			"-no-color", // help with error assertion below
 			"-backup-out", backupOutPath,
 			"test_instance.foo",
 			"test_instance.bar",
@@ -531,6 +533,7 @@ on a local state file only. You must specify a local state file with the
 		}
 
 		args := []string{
+			"-no-color", // help with error assertion below
 			"-backup", backupPath,
 			"-backup-out", backupOutPath,
 			"test_instance.foo",
@@ -860,6 +863,7 @@ func TestStateMv_resourceToInstanceErr(t *testing.T) {
 	}
 
 	args := []string{
+		"-no-color", // help with error assertion below
 		"-state", statePath,
 		"test_instance.foo",
 		"test_instance.bar[0]",
@@ -927,6 +931,7 @@ func TestStateMv_resourceToInstanceErrInAutomation(t *testing.T) {
 	}
 
 	args := []string{
+		"-no-color", // help with error assertion below
 		"-state", statePath,
 		"test_instance.foo",
 		"test_instance.bar[0]",
@@ -1142,6 +1147,7 @@ func TestStateMv_differentResourceTypes(t *testing.T) {
 	}
 
 	args := []string{
+		"-no-color", // help with error assertion below
 		"-state", statePath,
 		"test_instance.foo",
 		"test_network.bar",
