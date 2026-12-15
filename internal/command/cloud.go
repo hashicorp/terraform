@@ -19,6 +19,7 @@ import (
 	"github.com/hashicorp/go-plugin"
 	"github.com/hashicorp/terraform/internal/cloud"
 	"github.com/hashicorp/terraform/internal/cloudplugin/cloudplugin1"
+	"github.com/hashicorp/terraform/internal/command/arguments"
 	"github.com/hashicorp/terraform/internal/logging"
 	"github.com/hashicorp/terraform/internal/pluginshared"
 	"github.com/hashicorp/terraform/internal/tfdiags"
@@ -70,7 +71,8 @@ var (
 )
 
 func (c *CloudCommand) realRun(args []string, stdout, stderr io.Writer) int {
-	args = c.Meta.process(args)
+	common, args := arguments.ParseView(args)
+	c.View.Configure(common)
 
 	diags := c.initPlugin()
 	if diags.HasWarnings() || diags.HasErrors() {
