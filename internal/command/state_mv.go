@@ -32,7 +32,7 @@ func (c *StateMvCommand) Run(rawArgs []string) int {
 	c.View.Configure(common)
 
 	// Process command-specific arguments.
-	parsedArgs, parseDiags := arguments.ParseStateMv(c.Meta.process(rawArgs))
+	parsedArgs, parseDiags := arguments.ParseStateMv(rawArgs)
 	diags = diags.Append(parseDiags)
 
 	// Prepare the view
