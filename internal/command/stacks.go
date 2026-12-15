@@ -79,7 +79,9 @@ var (
 )
 
 func (c *StacksCommand) realRun(rawArgs []string, stdout, stderr io.Writer) int {
-	rawArgs = c.Meta.process(rawArgs)
+	common, rawArgs := arguments.ParseView(rawArgs)
+	c.View.Configure(common)
+
 	args, _ := arguments.ParseStacks(rawArgs)
 
 	if args.PluginCacheDirOverride != "" {
