@@ -294,12 +294,7 @@ func (s *queryRunsCreateSpy) Create(ctx context.Context, options tfe.QueryRunCre
 	return s.QueryRuns.Create(ctx, options)
 }
 
-func renderQueryRunLogsForTest(t *testing.T, logContent string) string {
-	t.Helper()
-	return renderQueryRunLogsWithColorForTest(t, logContent, false)
-}
-
-func renderQueryRunLogsWithColorForTest(t *testing.T, logContent string, noColor bool) string {
+func renderQueryRunLogsForTest(t *testing.T, logContent string, noColor bool) string {
 	t.Helper()
 	b, mc, cleanup := testBackendAndMocksWithName(t)
 	defer cleanup()
@@ -347,7 +342,7 @@ func TestCloud_renderQueryRunLogsEscapesControls(t *testing.T) {
 				`list.test.a   id\t=é\u2028   東京` + "\n\n\nEvaluated 0 policies.\n\n" +
 				"Policy results for list.test.a - " + failed + "\n" +
 				`  id\t=é\u009b  ` + failed + "\n\nSummary: 1 failed, 0 passed, 0 unknown, 0 errored\n"
-			if got := renderQueryRunLogsWithColorForTest(t, discovery+"\n"+summary, mode.noColor); got != want {
+			if got := renderQueryRunLogsForTest(t, discovery+"\n"+summary, mode.noColor); got != want {
 				t.Errorf("output = %q; want %q", got, want)
 			}
 		})
@@ -712,7 +707,7 @@ Summary: 1 failed, 1 passed, 1 unknown, 1 errored
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := renderQueryRunLogsForTest(t, tc.records); got != tc.want {
+			if got := renderQueryRunLogsForTest(t, tc.records, false); got != tc.want {
 				t.Fatalf("unexpected rendered logs\nwant:\n%q\n\ngot:\n%q", tc.want, got)
 			}
 		})
