@@ -15,6 +15,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/zclconf/go-cty/cty"
+	"github.com/zclconf/go-cty/cty/msgpack"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -1583,6 +1584,15 @@ func (m *mockListResourceStreamClient) Recv() (*proto.ListResource_Event, error)
 }
 
 func TestGRPCProvider_ListResource(t *testing.T) {
+	const firstDisplayName = "Test Resource\r\n1"
+	expectedId2 := cty.ObjectVal(map[string]cty.Value{
+		"id_attr": cty.StringVal("id-\t2"),
+	})
+	identityData, err := msgpack.Marshal(expectedId2, expectedId2.Type())
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	client := mockProviderClient(t)
 	p := &GRPCProvider{
 		client: client,
@@ -1593,7 +1603,7 @@ func TestGRPCProvider_ListResource(t *testing.T) {
 	mockStream := &mockListResourceStreamClient{
 		events: []*proto.ListResource_Event{
 			{
-				DisplayName: "Test Resource 1",
+				DisplayName: firstDisplayName,
 				Identity: &proto.ResourceIdentityData{
 					IdentityData: &proto.DynamicValue{
 						Msgpack: []byte("\x81\xa7id_attr\xa4id-1"),
@@ -1604,7 +1614,7 @@ func TestGRPCProvider_ListResource(t *testing.T) {
 				DisplayName: "Test Resource 2",
 				Identity: &proto.ResourceIdentityData{
 					IdentityData: &proto.DynamicValue{
-						Msgpack: []byte("\x81\xa7id_attr\xa4id-2"),
+						Msgpack: identityData,
 					},
 				},
 				ResourceObject: &proto.DynamicValue{
@@ -1647,8 +1657,8 @@ func TestGRPCProvider_ListResource(t *testing.T) {
 
 	// Verify first event
 	displayName := results[0].GetAttr("display_name")
-	if displayName.AsString() != "Test Resource 1" {
-		t.Errorf("Expected DisplayName 'Test Resource 1', got '%s'", displayName.AsString())
+	if displayName.AsString() != firstDisplayName {
+		t.Errorf("DisplayName = %q; want %q", displayName.AsString(), firstDisplayName)
 	}
 
 	expectedId1 := cty.ObjectVal(map[string]cty.Value{
@@ -1672,9 +1682,6 @@ func TestGRPCProvider_ListResource(t *testing.T) {
 		t.Errorf("Expected DisplayName 'Test Resource 2', got '%s'", displayName.AsString())
 	}
 
-	expectedId2 := cty.ObjectVal(map[string]cty.Value{
-		"id_attr": cty.StringVal("id-2"),
-	})
 	identity = results[1].GetAttr("identity")
 	if !identity.RawEquals(expectedId2) {
 		t.Errorf("Expected Identity %#v, got %#v", expectedId2, identity)
