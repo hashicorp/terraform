@@ -49,7 +49,8 @@ func (c *ProvidersSchemaCommand) Run(rawArgs []string) int {
 	// Check for user-supplied plugin path
 	var err error
 	if c.pluginPath, err = c.loadPluginPath(); err != nil {
-		c.Ui.Error(fmt.Sprintf("Error loading plugin path: %s", err))
+		diags = diags.Append(fmt.Errorf("Error loading plugin path: %w", err))
+		view.Diagnostics(diags)
 		return 1
 	}
 	// Load the backend
