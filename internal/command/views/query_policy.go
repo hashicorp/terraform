@@ -11,9 +11,11 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	viewjson "github.com/hashicorp/terraform/internal/command/views/json"
 	"github.com/hashicorp/terraform/internal/policy"
+	"github.com/hashicorp/terraform/internal/terminal"
 	"github.com/hashicorp/terraform/internal/tfdiags"
 	"github.com/mitchellh/colorstring"
 )
@@ -436,19 +438,19 @@ func renderQueryPolicySummaryHuman(summary PolicyQuerySummary, colorize *colorst
 	fmt.Fprintf(&buf, "Policy results for %s - %s\n", summary.ListBlockAddress, toPolicyResultLabel(summary.OverallResult, colorize))
 
 	maxLen := 0
-	for _, r := range summary.Results {
-		if l := len(formatQueryPolicyIdentity(r.Identity)); l > maxLen {
-			maxLen = l
-		}
+	identities := make([]string, len(summary.Results))
+	for i, result := range summary.Results {
+		identity := terminal.EscapeControls(formatQueryPolicyIdentity(result.Identity))
+		identities[i] = identity
+		maxLen = max(maxLen, utf8.RuneCountInString(identity))
 	}
 
-	for _, result := range summary.Results {
-		identity := formatQueryPolicyIdentity(result.Identity)
+	for i, result := range summary.Results {
 		label := toPolicyResultLabel(result.Result, colorize)
 		if result.Result == queryPolicyResultPass && len(result.Policies) == 0 {
 			label = "N/A"
 		}
-		fmt.Fprintf(&buf, "  %-*s  %s\n", maxLen, identity, label)
+		fmt.Fprintf(&buf, "  %-*s  %s\n", maxLen, identities[i], label)
 		for _, pol := range result.Policies {
 			if pol.Result != queryPolicyResultFail && pol.Result != queryPolicyResultError {
 				continue

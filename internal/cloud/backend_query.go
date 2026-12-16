@@ -12,6 +12,7 @@ import (
 	"log"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	tfe "github.com/hashicorp/go-tfe"
 	tfev2models "github.com/hashicorp/go-tfe/v2/api/models"
@@ -20,6 +21,7 @@ import (
 	"github.com/hashicorp/terraform/internal/command/views"
 	viewsjson "github.com/hashicorp/terraform/internal/command/views/json"
 	"github.com/hashicorp/terraform/internal/genconfig"
+	"github.com/hashicorp/terraform/internal/terminal"
 	"github.com/hashicorp/terraform/internal/terraform"
 	"github.com/hashicorp/terraform/internal/tfdiags"
 	"github.com/zclconf/go-cty/cty"
@@ -183,13 +185,11 @@ func (b *Cloud) renderQueryRunLogs(ctx context.Context, op *backendrun.Operation
 						displayNames := make([]string, 0, len(results[addr]))
 						maxIdentityLen := 0
 						for _, result := range results[addr] {
-							identity := formatIdentity(result.Identity)
-							if len(identity) > maxIdentityLen {
-								maxIdentityLen = len(identity)
-							}
+							identity := terminal.EscapeControls(formatIdentity(result.Identity))
+							maxIdentityLen = max(maxIdentityLen, utf8.RuneCountInString(identity))
 							identities = append(identities, identity)
 
-							displayNames = append(displayNames, result.DisplayName)
+							displayNames = append(displayNames, terminal.EscapeControls(result.DisplayName))
 						}
 
 						result := strings.Builder{}

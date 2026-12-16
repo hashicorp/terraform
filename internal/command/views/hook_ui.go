@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/hashicorp/go-hclog"
 	"github.com/zclconf/go-cty/cty"
@@ -22,6 +23,7 @@ import (
 	"github.com/hashicorp/terraform/internal/plans"
 	"github.com/hashicorp/terraform/internal/policy"
 	"github.com/hashicorp/terraform/internal/providers"
+	"github.com/hashicorp/terraform/internal/terminal"
 	"github.com/hashicorp/terraform/internal/terraform"
 	"github.com/hashicorp/terraform/internal/tfdiags"
 )
@@ -529,13 +531,11 @@ func (h *UiHook) PostListQuery(id terraform.HookResourceIdentity, results plans.
 	maxIdentityLen := 0
 	for it := data.ElementIterator(); it.Next(); {
 		_, value := it.Element()
-		identity := tfdiags.ObjectToString(value.GetAttr("identity"))
-		if len(identity) > maxIdentityLen {
-			maxIdentityLen = len(identity)
-		}
+		identity := terminal.EscapeControls(tfdiags.ObjectToString(value.GetAttr("identity")))
+		maxIdentityLen = max(maxIdentityLen, utf8.RuneCountInString(identity))
 		identities = append(identities, identity)
 
-		displayNames = append(displayNames, value.GetAttr("display_name").AsString())
+		displayNames = append(displayNames, terminal.EscapeControls(value.GetAttr("display_name").AsString()))
 	}
 
 	result := strings.Builder{}

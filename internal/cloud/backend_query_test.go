@@ -296,6 +296,11 @@ func (s *queryRunsCreateSpy) Create(ctx context.Context, options tfe.QueryRunCre
 
 func renderQueryRunLogsForTest(t *testing.T, logContent string) string {
 	t.Helper()
+	return renderQueryRunLogsWithColorForTest(t, logContent, false)
+}
+
+func renderQueryRunLogsWithColorForTest(t *testing.T, logContent string, noColor bool) string {
+	t.Helper()
 	b, mc, cleanup := testBackendAndMocksWithName(t)
 	defer cleanup()
 
@@ -306,6 +311,7 @@ func renderQueryRunLogsForTest(t *testing.T, logContent string) string {
 
 	stream, closeStream := terminal.StreamsForTesting(t)
 	b.renderer = &jsonformat.Renderer{Streams: stream, Colorize: mockColorize()}
+	b.renderer.Colorize.Disable = noColor
 	run := &tfe.QueryRun{
 		ID:         "qry-render-test",
 		LogReadURL: "https://app.terraform.io/_archivist/qry-render-test",
@@ -320,6 +326,32 @@ func renderQueryRunLogsForTest(t *testing.T, logContent string) string {
 		t.Fatalf("renderQueryRunLogs returned an error: %v", err)
 	}
 	return closeStream(t).Stdout()
+}
+
+func TestCloud_renderQueryRunLogsEscapesControls(t *testing.T) {
+	const discovery = `{"type":"list_start","list_start":{"address":"list.test.a"}}
+{"type":"list_resource_found","list_resource_found":{"address":"list.test.a","display_name":"café\n\r\u001b\u0007","identity":{"id":"a"}}}
+{"type":"list_resource_found","list_resource_found":{"address":"list.test.a","display_name":"東京","identity":{"id\t":"é\u2028"}}}
+{"type":"list_complete","list_complete":{"address":"list.test.a"}}`
+	const summary = `{"type":"policy_query_summary","list_block_address":"list.test.a","overall_result":"fail","results":[{"identity":{"id\t":"é\u009b"},"target_address":"test.a","result":"fail","policies":[]}],"passed_policies":[]}`
+	for _, mode := range []struct {
+		name    string
+		noColor bool
+	}{{"color", false}, {"no-color", true}} {
+		t.Run(mode.name, func(t *testing.T) {
+			failed := "Failed"
+			if !mode.noColor {
+				failed = mockColorize().Color("[red]Failed[reset]")
+			}
+			want := `list.test.a   id=a           café\n\r\x1b\a` + "\n" +
+				`list.test.a   id\t=é\u2028   東京` + "\n\n\nEvaluated 0 policies.\n\n" +
+				"Policy results for list.test.a - " + failed + "\n" +
+				`  id\t=é\u009b  ` + failed + "\n\nSummary: 1 failed, 0 passed, 0 unknown, 0 errored\n"
+			if got := renderQueryRunLogsWithColorForTest(t, discovery+"\n"+summary, mode.noColor); got != want {
+				t.Errorf("output = %q; want %q", got, want)
+			}
+		})
+	}
 }
 
 const policySummaryPassLog = `{"@level":"info","@message":"Policy results","type":"policy_query_summary","list_block_address":"list.test.a","overall_result":"pass","results":[{"identity":{"id":"a"},"target_address":"test.a","result":"pass","policies":[{"policy_metadata":{"policy_name":"policy.a","enforcement_level":"mandatory"},"diagnostics":[],"result":"pass"}]}],"passed_policies":[{"policy_name":"policy.a","enforcement_level":"mandatory"}]}`
