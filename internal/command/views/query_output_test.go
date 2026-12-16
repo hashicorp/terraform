@@ -32,16 +32,19 @@ func queryOutputTestRow(displayName, key string, value cty.Value) cty.Value {
 func TestUiHookPostListQueryEscapesControls(t *testing.T) {
 	streams, closeStreams := terminal.StreamsForTesting(t)
 	id, results := queryOutputTestResults(
-		queryOutputTestRow("café\n東京\r\x1b\a", "id", cty.StringVal("ordinary")),
-		queryOutputTestRow("café", "id", cty.StringVal("東京\u2028\x1b")),
-		queryOutputTestRow("café", "id\t", cty.ListVal([]cty.Value{cty.StringVal("東京\n"), cty.StringVal("east\u009b")})),
+		queryOutputTestRow("primary\nbackup\r\x1b\a", "id", cty.StringVal("ordinary")),
+		queryOutputTestRow("backup", "id", cty.StringVal("café\u2028\x1b")),
+		queryOutputTestRow("replica", "id\t", cty.ListVal([]cty.Value{
+			cty.StringVal("a\n"),
+			cty.StringVal("b\u009b"),
+		})),
 	)
 	if _, err := NewUiHook(NewView(streams)).PostListQuery(id, results, 1); err != nil {
 		t.Fatal(err)
 	}
-	want := `list.test.example   id=ordinary              café\n東京\r\x1b\a
-list.test.example   id=東京\u2028\x1b          café
-list.test.example   id\t=[東京\n,east\u009b]   café
+	want := `list.test.example   id=ordinary          primary\nbackup\r\x1b\a
+list.test.example   id=café\u2028\x1b    backup
+list.test.example   id\t=[a\n,b\u009b]   replica
 
 `
 	if got := closeStreams(t).Stdout(); got != want {
@@ -50,7 +53,7 @@ list.test.example   id\t=[東京\n,east\u009b]   café
 }
 
 func TestJSONHookPostListQueryPreservesControls(t *testing.T) {
-	const name, key, value = "café\n\r\x1b", "id\t", "東京\u2029\a"
+	const name, key, value = "primary\nbackup\r\x1b", "id\t", "east\u2029west\a"
 	streams, closeStreams := terminal.StreamsForTesting(t)
 	hook := newJSONHook(NewJSONView(NewView(streams)))
 	id, results := queryOutputTestResults(queryOutputTestRow(name, key, cty.StringVal(value)))
@@ -90,12 +93,12 @@ func TestRenderQueryPolicySummaryHumanEscapesControls(t *testing.T) {
 		ListBlockAddress: "list.test.example",
 		OverallResult:    queryPolicyResultFail,
 		Results: []queryPolicyIdentityResult{
-			{Identity: map[string]string{"id": "é\n"}, Result: queryPolicyResultFail},
+			{Identity: map[string]string{"id": "a\n"}, Result: queryPolicyResultFail},
 			{Identity: map[string]string{"k\t": "a"}, Result: queryPolicyResultNA},
 		},
 	}, nil)
 	want := `Policy results for list.test.example - Failed
-  id=é\n  Failed
+  id=a\n  Failed
   k\t=a   N/A`
 	if got != want {
 		t.Errorf("output = %q; want %q", got, want)

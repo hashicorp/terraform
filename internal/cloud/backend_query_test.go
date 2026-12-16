@@ -325,10 +325,10 @@ func renderQueryRunLogsForTest(t *testing.T, logContent string, noColor bool) st
 
 func TestCloud_renderQueryRunLogsEscapesControls(t *testing.T) {
 	const discovery = `{"type":"list_start","list_start":{"address":"list.test.a"}}
-{"type":"list_resource_found","list_resource_found":{"address":"list.test.a","display_name":"café\n\r\u001b\u0007","identity":{"id":"a"}}}
-{"type":"list_resource_found","list_resource_found":{"address":"list.test.a","display_name":"東京","identity":{"id\t":"é\u2028"}}}
+{"type":"list_resource_found","list_resource_found":{"address":"list.test.a","display_name":"primary\nbackup\r\u001b\u0007","identity":{"id":"a"}}}
+{"type":"list_resource_found","list_resource_found":{"address":"list.test.a","display_name":"replica","identity":{"id\t":"b\u2028"}}}
 {"type":"list_complete","list_complete":{"address":"list.test.a"}}`
-	const summary = `{"type":"policy_query_summary","list_block_address":"list.test.a","overall_result":"fail","results":[{"identity":{"id\t":"é\u009b"},"target_address":"test.a","result":"fail","policies":[]}],"passed_policies":[]}`
+	const summary = `{"type":"policy_query_summary","list_block_address":"list.test.a","overall_result":"fail","results":[{"identity":{"id\t":"b\u009b"},"target_address":"test.a","result":"fail","policies":[]}],"passed_policies":[]}`
 	for _, mode := range []struct {
 		name    string
 		noColor bool
@@ -338,10 +338,10 @@ func TestCloud_renderQueryRunLogsEscapesControls(t *testing.T) {
 			if !mode.noColor {
 				failed = mockColorize().Color("[red]Failed[reset]")
 			}
-			want := `list.test.a   id=a           café\n\r\x1b\a` + "\n" +
-				`list.test.a   id\t=é\u2028   東京` + "\n\n\nEvaluated 0 policies.\n\n" +
+			want := `list.test.a   id=a           primary\nbackup\r\x1b\a` + "\n" +
+				`list.test.a   id\t=b\u2028   replica` + "\n\n\nEvaluated 0 policies.\n\n" +
 				"Policy results for list.test.a - " + failed + "\n" +
-				`  id\t=é\u009b  ` + failed + "\n\nSummary: 1 failed, 0 passed, 0 unknown, 0 errored\n"
+				`  id\t=b\u009b  ` + failed + "\n\nSummary: 1 failed, 0 passed, 0 unknown, 0 errored\n"
 			if got := renderQueryRunLogsForTest(t, discovery+"\n"+summary, mode.noColor); got != want {
 				t.Errorf("output = %q; want %q", got, want)
 			}

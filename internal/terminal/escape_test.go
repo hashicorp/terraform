@@ -8,10 +8,20 @@ import "testing"
 func TestEscapeControls(t *testing.T) {
 	for _, tc := range []struct{ name, input, want string }{
 		{"empty", "", ""},
-		{"printable", `café 東京 "a\b"`, `café 東京 "a\b"`},
-		{"C0 and DEL", "\x00\a\b\t\n\v\f\r\x1b\x1f\x7f", `\x00\a\b\t\n\v\f\r\x1b\x1f\x7f`},
-		{"C1", "\u0080\u0085\u009b\u009f", `\u0080\u0085\u009b\u009f`},
-		{"line separators", "café\u2028東京\u2029end", `café\u2028東京\u2029end`},
+		{"literal quotes and backslash", `"a\b"`, `"a\b"`},
+		{"printable Japanese", "東京", "東京"},
+		{"printable accented Latin", "café", "café"},
+		{"printable punctuation", "owner’s backup", "owner’s backup"},
+		{"newline", "east\nwest", `east\nwest`},
+		{"carriage return", "east\rwest", `east\rwest`},
+		{"tab", "east\twest", `east\twest`},
+		{"escape", "\x1b", `\x1b`},
+		{"bell", "\a", `\a`},
+		{"backspace", "\b", `\b`},
+		{"other C0 controls and DEL", "\x00\v\f\x1f\x7f", `\x00\v\f\x1f\x7f`},
+		{"C1 controls", "\u0080\u0085\u009b\u009f", `\u0080\u0085\u009b\u009f`},
+		{"Unicode line separator", "east\u2028west", `east\u2028west`},
+		{"Unicode paragraph separator", "east\u2029west", `east\u2029west`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := EscapeControls(tc.input); got != tc.want {
