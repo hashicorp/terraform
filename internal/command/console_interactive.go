@@ -19,6 +19,7 @@ import (
 
 	"github.com/hashicorp/terraform/internal/command/views"
 	"github.com/hashicorp/terraform/internal/repl"
+	"github.com/hashicorp/terraform/internal/tfdiags"
 )
 
 func (c *ConsoleCommand) modeInteractive(session *repl.Session, view views.Console) int {
@@ -33,9 +34,8 @@ func (c *ConsoleCommand) modeInteractive(session *repl.Session, view views.Conso
 		Stderr:            os.Stderr,
 	})
 	if err != nil {
-		c.Ui.Error(fmt.Sprintf(
-			"Error initializing console: %s",
-			err))
+		diags := tfdiags.Diagnostics{}.Append(fmt.Errorf("Error initializing console: %w", err))
+		view.Diagnostics(diags)
 		return 1
 	}
 	defer l.Close()
