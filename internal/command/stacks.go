@@ -85,7 +85,8 @@ func (c *StacksCommand) realRun(rawArgs []string, stdout, stderr io.Writer) int 
 	if args.PluginCacheDirOverride != "" {
 		err := c.storeStacksPluginPath(path.Join(args.PluginCacheDirOverride, StacksPluginDataDir))
 		if err != nil {
-			c.Ui.Error(fmt.Sprintf("Error storing cached stacks plugin path: %s\n", err))
+			diags := tfdiags.Diagnostics{}.Append(fmt.Errorf("Error storing cached stacks plugin path: %s\n", err))
+			c.View.Diagnostics(diags)
 			return 1
 		}
 	}
