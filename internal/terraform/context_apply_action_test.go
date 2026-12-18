@@ -81,6 +81,43 @@ resource "test_object" "a" {
 			expectInvokeActionCalled: true,
 		},
 
+		"after_create warning": {
+			module: map[string]string{
+				"main.tf": `
+action "action_example" "hello" {}
+resource "test_object" "a" {
+  lifecycle {
+    action_trigger {
+      events = [after_create]
+      actions = [action.action_example.hello]
+    }
+  }
+}
+`,
+			},
+			expectInvokeActionCalled: true,
+			events: func(req providers.InvokeActionRequest) []providers.InvokeActionEvent {
+				return []providers.InvokeActionEvent{
+					providers.InvokeActionEvent_Completed{
+						Diagnostics: tfdiags.Diagnostics{
+							tfdiags.Sourceless(
+								tfdiags.Warning,
+								"test case for warning",
+								"this simulates a provider warning",
+							),
+						},
+					},
+				}
+			},
+			expectDiagnostics: func(m *configs.Config) tfdiags.Diagnostics {
+				return tfdiags.Diagnostics{}.Append(&hcl.Diagnostic{
+					Severity: hcl.DiagWarning,
+					Summary:  "test case for warning",
+					Detail:   "this simulates a provider warning",
+				})
+			},
+		},
+
 		"before and after created triggered": {
 			module: map[string]string{
 				"main.tf": `

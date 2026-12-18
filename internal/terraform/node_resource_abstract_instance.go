@@ -3468,6 +3468,8 @@ func (n *NodeAbstractResourceInstance) invokeActions(ctx EvalContext, repData in
 			default:
 				panic(fmt.Sprintf("unknown on_failure value: %#v\n", onFailure))
 			}
+		} else {
+			diags = diags.Append(invokeDiags)
 		}
 	}
 
