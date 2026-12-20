@@ -6,6 +6,7 @@ package arguments
 import (
 	"flag"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/hashicorp/hcl/v2"
@@ -19,6 +20,37 @@ import (
 // DefaultParallelism is the limit Terraform places on total parallel
 // operations as it walks the dependency graph.
 const DefaultParallelism = 10
+
+// positiveIntFlag is a flag.Value that only accepts positive integers.
+//
+// Flags like -parallelism treat zero as "not set" internally, because the
+// zero value of the destination field is what callers use to mean "use the
+// default". That made an explicit `-parallelism 0` indistinguishable from an
+// absent flag, so it was accepted and silently replaced by the default. Using
+// this flag type keeps the internal zero-value convention while rejecting an
+// explicit non-positive value on the command line.
+type positiveIntFlag struct {
+	target *int
+}
+
+func (f positiveIntFlag) String() string {
+	if f.target == nil {
+		return ""
+	}
+	return strconv.Itoa(*f.target)
+}
+
+func (f positiveIntFlag) Set(raw string) error {
+	v, err := strconv.Atoi(raw)
+	if err != nil {
+		return err
+	}
+	if v <= 0 {
+		return fmt.Errorf("must be a positive integer, got %d", v)
+	}
+	*f.target = v
+	return nil
+}
 
 // State describes arguments which are used to define how Terraform interacts
 // with state.
@@ -275,7 +307,8 @@ func extendedFlagSet(name string, state *State, operation *Operation, vars *Vars
 	}
 
 	if operation != nil {
-		f.IntVar(&operation.Parallelism, "parallelism", DefaultParallelism, "parallelism")
+		operation.Parallelism = DefaultParallelism
+		f.Var(positiveIntFlag{&operation.Parallelism}, "parallelism", "parallelism")
 		f.BoolVar(&operation.DeferralAllowed, "allow-deferral", false, "allow-deferral")
 		f.BoolVar(&operation.Refresh, "refresh", true, "refresh")
 		f.BoolVar(&operation.destroyRaw, "destroy", false, "destroy")

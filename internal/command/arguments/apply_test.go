@@ -152,6 +152,28 @@ func TestParseApply_invalid(t *testing.T) {
 	}
 }
 
+func TestParseApply_invalidParallelism(t *testing.T) {
+	for _, value := range []string{"0", "-1"} {
+		_, diags := ParseApply([]string{"-parallelism", value})
+		if len(diags) == 0 {
+			t.Fatalf("expected diags for -parallelism %s but got none", value)
+		}
+		if got, want := diags.Err().Error(), "must be a positive integer"; !strings.Contains(got, want) {
+			t.Fatalf("wrong diags for -parallelism %s\n got: %s\nwant: %s", value, got, want)
+		}
+	}
+}
+
+func TestParseApply_validParallelism(t *testing.T) {
+	got, diags := ParseApply([]string{"-parallelism", "5"})
+	if len(diags) != 0 {
+		t.Fatalf("unexpected diags: %s", diags.Err())
+	}
+	if got.Operation.Parallelism != 5 {
+		t.Fatalf("wrong parallelism, got %d, want 5", got.Operation.Parallelism)
+	}
+}
+
 func TestParseApply_tooManyArguments(t *testing.T) {
 	got, diags := ParseApply([]string{"saved.tfplan", "please"})
 	if len(diags) == 0 {
