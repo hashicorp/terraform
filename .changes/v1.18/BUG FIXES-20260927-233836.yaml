@@ -2,4 +2,4 @@ kind: BUG FIXES
 body: 'oss backend: Requests are now signed with Signature V4, so the backend works with Alibaba Cloud accounts and buckets that no longer accept Signature V1.'
 time: 2026-09-27T23:38:36-07:00
 custom:
-    Issue: "39301"
+    Issue: "39646"

@@ -2,4 +2,4 @@ kind: UPGRADE NOTES
 body: 'oss backend: The `region` argument is now required, set either in the backend configuration, through the `ALICLOUD_REGION` environment variable, or in the shared credentials profile. Signature V4 signs requests for a specific region, so `terraform init` now fails with an error naming `region` when none is configured.'
 time: 2026-12-16T15:17:40+00:00
 custom:
-    Issue: "39301"
+    Issue: "39646"
