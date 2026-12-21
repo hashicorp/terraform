@@ -211,3 +211,39 @@ func TestAddRaw_ActionInvocations(t *testing.T) {
 		t.Fatalf("expected action provider %s to be required", provider)
 	}
 }
+
+func TestAddRaw_DeferredExpansions(t *testing.T) {
+	stacks := []stackaddrs.StackInstance{
+		stackaddrs.RootStackInstance.Child("outer", addrs.StringKey("one")),
+		stackaddrs.RootStackInstance.Child("outer", addrs.StringKey("two")),
+		stackaddrs.RootStackInstance.Child("outer", addrs.WildcardKey),
+	}
+	loader := NewLoader()
+	for _, stack := range stacks {
+		component := stackaddrs.AbsComponent{Stack: stack, Item: stackaddrs.Component{Name: "child"}}
+		call := stackaddrs.AbsStackCall{Stack: stack, Item: stackaddrs.StackCall{Name: "child"}}
+		for _, change := range []PlannedChange{
+			&PlannedChangeDeferredComponentExpansion{Addr: component},
+			&PlannedChangeDeferredStackExpansion{Addr: call},
+		} {
+			encoded, err := change.PlannedChangeProto()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, raw := range encoded.Raw {
+				if err := loader.AddRaw(raw); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if !loader.ret.DeferredComponentExpansions.Has(component) || !loader.ret.DeferredStackExpansions.Has(call) {
+			t.Fatalf("missing deferred expansion in %s", stack)
+		}
+	}
+	if loader.ret.DeferredComponentExpansions.Len() != len(stacks) || loader.ret.DeferredStackExpansions.Len() != len(stacks) {
+		t.Fatal("expansions in different stack instances must remain distinct")
+	}
+	for addr := range loader.ret.AllComponents() {
+		t.Fatalf("expansion marker registered an instance %s", addr)
+	}
+}

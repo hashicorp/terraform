@@ -37,6 +37,7 @@ import (
 	"github.com/hashicorp/terraform/internal/stacks/stackruntime/internal/stackeval"
 	stacks_testing_provider "github.com/hashicorp/terraform/internal/stacks/stackruntime/testing"
 	"github.com/hashicorp/terraform/internal/stacks/stackstate"
+	"github.com/hashicorp/terraform/internal/stacks/stackstate/statekeys"
 	"github.com/hashicorp/terraform/internal/states"
 	"github.com/hashicorp/terraform/internal/tfdiags"
 	"github.com/hashicorp/terraform/version"
@@ -2227,6 +2228,57 @@ After applying this plan, Terraform will no longer manage these objects. You wil
 						&stackstate.AppliedChangeInputVariable{
 							Addr:  mustStackInputVariable("removed"),
 							Value: cty.SetValEmpty(cty.String),
+						},
+					},
+				},
+			},
+		},
+		"unknown-removed-component": {
+			path: path.Join("with-single-input", "removed-component-instance"),
+			state: stackstate.NewStateBuilder().
+				AddComponentInstance(stackstate.NewComponentInstanceBuilder(mustAbsComponentInstance("component.self[\"main\"]")).
+					AddInputVariable("id", cty.StringVal("main")).
+					AddInputVariable("input", cty.StringVal("main"))).
+				AddResourceInstance(stackstate.NewResourceInstanceBuilder().
+					SetAddr(mustAbsResourceInstanceObject("component.self[\"main\"].testing_resource.data")).
+					SetProviderAddr(mustDefaultRootProvider("testing")).
+					SetResourceInstanceObjectSrc(states.ResourceInstanceObjectSrc{
+						Status: states.ObjectReady,
+						AttrsJSON: mustMarshalJSONAttrs(map[string]any{
+							"id":    "main",
+							"value": "main",
+						}),
+					})).
+				Build(),
+			store: stacks_testing_provider.NewResourceStoreBuilder().
+				AddResource("main", cty.ObjectVal(map[string]cty.Value{
+					"id":    cty.StringVal("main"),
+					"value": cty.StringVal("main"),
+				})).
+				Build(),
+			cycles: []TestCycle{
+				{
+					planInputs: map[string]cty.Value{
+						"input":   cty.SetValEmpty(cty.String),
+						"removed": cty.UnknownVal(cty.Set(cty.String)),
+					},
+					wantAppliedChanges: []stackstate.AppliedChange{
+						&stackstate.AppliedChangeComponentInstance{
+							ComponentAddr:         mustAbsComponent("component.self"),
+							ComponentInstanceAddr: mustAbsComponentInstance("component.self[\"main\"]"),
+							OutputValues:          make(map[addrs.OutputValue]cty.Value),
+							InputVariables: map[addrs.InputVariable]cty.Value{
+								mustInputVariable("id"):    cty.StringVal("main"),
+								mustInputVariable("input"): cty.StringVal("main"),
+							},
+						},
+						&stackstate.AppliedChangeInputVariable{
+							Addr:  mustStackInputVariable("input"),
+							Value: cty.SetValEmpty(cty.String),
+						},
+						&stackstate.AppliedChangeInputVariable{
+							Addr:  mustStackInputVariable("removed"),
+							Value: cty.UnknownVal(cty.Set(cty.String)),
 						},
 					},
 				},
@@ -5244,6 +5296,390 @@ func TestApply_WithPolicyResultsOnRemovedComponent(t *testing.T) {
 
 	if diff := cmp.Diff(gotPolicyResults, wantPolicyResults, cmp.Comparer(simplePolicyDiagCompare)); diff != "" {
 		t.Errorf("wrong policy results\n%s", diff)
+	}
+}
+
+func TestApplyDeferredComponentForEach(t *testing.T) {
+	tests := map[string]struct {
+		fixture                string
+		parent                 stackaddrs.AbsComponent
+		child                  stackaddrs.AbsComponent
+		missingComponentRecord bool
+	}{
+		"deferred-expansion": {
+			fixture: "deferred-component-for-each-from-component",
+			parent:  mustAbsComponent("component.parent"),
+			child:   mustAbsComponent("component.child"),
+		},
+		"missing-component-record": {
+			fixture:                "deferred-component-for-each-from-component",
+			parent:                 mustAbsComponent("component.parent"),
+			child:                  mustAbsComponent("component.child"),
+			missingComponentRecord: true,
+		},
+		"deferred-expansion-in-stack": {
+			fixture: "deferred-component-for-each-in-stack",
+			parent:  mustAbsComponent("stack.child.component.parent"),
+			child:   mustAbsComponent("stack.child.component.child"),
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			lock := depsfile.NewLocks()
+			lock.SetProvider(
+				addrs.NewDefaultProvider("testing"),
+				providerreqs.MustParseVersion("0.1.0"),
+				providerreqs.MustParseVersionConstraints("0.1.0"),
+				providerreqs.PreferredHashes([]providerreqs.Hash{}),
+			)
+			store := stacks_testing_provider.NewResourceStore()
+			tc := TestContext{
+				config: loadMainBundleConfigForTest(t, path.Join("with-single-input-and-output", test.fixture)),
+				providers: map[addrs.Provider]providers.Factory{
+					addrs.NewDefaultProvider("testing"): func() (providers.Interface, error) {
+						return stacks_testing_provider.NewProviderWithData(t, store), nil
+					},
+				},
+				dependencyLocks: *lock,
+			}
+
+			parentComponentInstance := stackaddrs.AbsComponentToInstance(test.parent, addrs.NoKey)
+			childComponent := test.child
+
+			// 1. First create the parent while the child's expansion is deferred
+			plan := tc.Plan(t, ctx, nil, TestCycle{planMode: plans.NormalMode})
+			if !plan.DeferredComponentExpansions.Has(childComponent) {
+				t.Fatalf("expected %s expansion to be deferred", childComponent)
+			}
+			state := tc.Apply(t, ctx, plan, TestCycle{})
+
+			// Assert the parent has been applied and the child has not been applied
+			parentID := state.ResultsForComponent(parentComponentInstance)[addrs.OutputValue{Name: "id"}]
+			child := stackaddrs.AbsComponentToInstance(childComponent, addrs.StringKey(parentID.AsString()))
+			for inst := range state.ComponentInstances(childComponent) {
+				t.Fatalf("unexpected component instance %s after deferred apply", inst)
+			}
+
+			// 2. The parent's id is now known, so the next apply can create the child
+			plan = tc.Plan(t, ctx, state, TestCycle{planMode: plans.NormalMode})
+			state = tc.Apply(t, ctx, plan, TestCycle{})
+
+			if state.ComponentInstanceResourceInstanceObjects(child).Len() == 0 {
+				t.Fatalf("instance %s has no resource state", child)
+			}
+			got := state.ResultsForComponent(child)[addrs.OutputValue{Name: "id"}]
+			want := cty.StringVal("child:" + parentID.AsString())
+			if !got.RawEquals(want) {
+				t.Fatalf("wrong output for %s: got %#v, want %#v", child, got, want)
+			}
+
+			childComponentKey := statekeys.String(statekeys.ComponentInstance{ComponentInstanceAddr: child})
+			if test.missingComponentRecord {
+				// Remove the component record while keeping its resource state,
+				// simulating an interrupted apply
+				loader := stackstate.NewLoader()
+				for key, value := range state.InputRaw() {
+					if key == childComponentKey {
+						continue
+					}
+					if err := loader.AddRaw(key, value); err != nil {
+						t.Fatal(err)
+					}
+				}
+				state = loader.State()
+			}
+
+			// 3a. Recreating the parent makes the child's for_each unknown again, so the
+			// existing child is potentially orphaned until the next plan
+			store.Delete(parentID.AsString())
+			plan = tc.Plan(t, ctx, state, TestCycle{planMode: plans.NormalMode})
+			if !plan.DeferredComponentExpansions.Has(childComponent) {
+				t.Fatalf("expected %s expansion to be deferred with an existing instance", childComponent)
+			}
+
+			foundChild := false
+			for inst := range plan.ComponentInstanceAddresses(childComponent) {
+				if inst.Key == addrs.WildcardKey {
+					t.Fatal("expected the existing child instance, not a wildcard")
+				}
+				if inst.Key == addrs.StringKey(parentID.AsString()) {
+					foundChild = true
+				}
+			}
+			if !foundChild {
+				t.Fatalf("expected a plan for existing instance %s", child)
+			}
+
+			// 3b. Applying recreates the parent and emits an update for the potentially orphaned child
+			state = tc.Apply(t, ctx, plan, TestCycle{})
+			if state.ComponentInstanceResourceInstanceObjects(child).Len() == 0 {
+				t.Fatalf("deferred instance %s lost its resource state", child)
+			}
+			if got := state.InputsForComponent(child)[addrs.InputVariable{Name: "input"}]; got == cty.NilVal || got.IsKnown() {
+				t.Fatalf("expected unknown input for deferred instance %s, got %#v", child, got)
+			}
+			if !state.DependenciesForComponent(child).Has(test.parent) {
+				t.Fatalf("deferred instance %s lost its dependency on %s", child, parentComponentInstance)
+			}
+
+			// 4. Keep the old key configured so that a later plan can also create the new
+			// instance without leaving the old one unclaimed.
+			plan = tc.Plan(t, ctx, state, TestCycle{
+				planMode:   plans.NormalMode,
+				planInputs: map[string]cty.Value{"additional_keys": cty.SetVal([]cty.Value{parentID})},
+			})
+			state = tc.Apply(t, ctx, plan, TestCycle{})
+			newID := state.ResultsForComponent(parentComponentInstance)[addrs.OutputValue{Name: "id"}].AsString()
+			newChild := stackaddrs.AbsComponentToInstance(childComponent, addrs.StringKey(newID))
+			if parentID.AsString() == newID || !state.HasComponentInstance(newChild) || !state.HasComponentInstance(child) {
+				t.Fatalf("expected both %s and %s", newChild, child)
+			}
+		})
+	}
+}
+
+func TestApplyDeferredProviderForEach(t *testing.T) {
+	ctx := context.Background()
+	lock := depsfile.NewLocks()
+	lock.SetProvider(
+		addrs.NewDefaultProvider("testing"),
+		providerreqs.MustParseVersion("0.1.0"),
+		providerreqs.MustParseVersionConstraints("0.1.0"),
+		providerreqs.PreferredHashes([]providerreqs.Hash{}),
+	)
+	store := stacks_testing_provider.NewResourceStore()
+	tc := TestContext{
+		config: loadMainBundleConfigForTest(t, path.Join("with-single-input-and-output", "deferred-provider-for-each-from-component")),
+		providers: map[addrs.Provider]providers.Factory{
+			addrs.NewDefaultProvider("testing"): func() (providers.Interface, error) {
+				return stacks_testing_provider.NewProviderWithData(t, store), nil
+			},
+		},
+		dependencyLocks: *lock,
+	}
+
+	parentComponentInstance := mustAbsComponentInstance("component.parent")
+	childComponent := mustAbsComponent("component.child")
+
+	plan := tc.Plan(t, ctx, nil, TestCycle{planMode: plans.NormalMode})
+	if !plan.DeferredComponentExpansions.Has(childComponent) {
+		t.Fatalf("expected %s expansion to be deferred", childComponent)
+	}
+	state := tc.Apply(t, ctx, plan, TestCycle{})
+	id := state.ResultsForComponent(parentComponentInstance)[addrs.OutputValue{Name: "id"}].AsString()
+	childComponentInstance := mustAbsComponentInstance(fmt.Sprintf("component.child[%q]", id))
+	for inst := range state.ComponentInstances(childComponent) {
+		t.Fatalf("unexpected component instance %s after deferred apply", inst)
+	}
+
+	plan = tc.Plan(t, ctx, state, TestCycle{planMode: plans.NormalMode})
+	if plan.DeferredComponentExpansions.Len() != 0 {
+		t.Fatal("unexpected deferred component expansions")
+	}
+	state = tc.Apply(t, ctx, plan, TestCycle{})
+	if state.ComponentInstanceResourceInstanceObjects(childComponentInstance).Len() == 0 {
+		t.Fatalf("instance %s has no resource state", childComponentInstance)
+	}
+	got := state.ResultsForComponent(childComponentInstance)[addrs.OutputValue{Name: "id"}]
+	want := cty.StringVal("child:" + id)
+	if !got.RawEquals(want) {
+		t.Fatalf("wrong output for %s: got %#v, want %#v", childComponentInstance, got, want)
+	}
+}
+
+func TestApplyDeferredStackForEach(t *testing.T) {
+	tests := map[string]struct {
+		fixture string
+		parent  stackaddrs.AbsComponent
+		call    stackaddrs.AbsStackCall
+	}{
+		"root": {
+			fixture: "deferred-stack-for-each-from-component",
+			parent:  mustAbsComponent("component.parent"),
+			call: stackaddrs.AbsStackCall{
+				Stack: stackaddrs.RootStackInstance,
+				Item:  stackaddrs.StackCall{Name: "child"},
+			},
+		},
+		"nested": {
+			fixture: "deferred-stack-for-each-in-stack",
+			parent:  mustAbsComponent("stack.outer.component.parent"),
+			call: stackaddrs.AbsStackCall{
+				Stack: stackaddrs.RootStackInstance.Child("outer", addrs.NoKey),
+				Item:  stackaddrs.StackCall{Name: "child"},
+			},
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+
+			lock := depsfile.NewLocks()
+			lock.SetProvider(
+				addrs.NewDefaultProvider("testing"),
+				providerreqs.MustParseVersion("0.1.0"),
+				providerreqs.MustParseVersionConstraints("0.1.0"),
+				providerreqs.PreferredHashes([]providerreqs.Hash{}),
+			)
+			store := stacks_testing_provider.NewResourceStore()
+			tc := TestContext{
+				config: loadMainBundleConfigForTest(t, path.Join("with-single-input-and-output", test.fixture)),
+				providers: map[addrs.Provider]providers.Factory{
+					addrs.NewDefaultProvider("testing"): func() (providers.Interface, error) {
+						return stacks_testing_provider.NewProviderWithData(t, store), nil
+					},
+				},
+				dependencyLocks: *lock,
+			}
+
+			// 1. First create the parent while the child stack's expansion is deferred
+			plan := tc.Plan(t, ctx, nil, TestCycle{planMode: plans.NormalMode})
+			call := test.call
+			if !plan.DeferredStackExpansions.Has(call) {
+				t.Fatal("expected stack.child expansion to be deferred")
+			}
+			state := tc.Apply(t, ctx, plan, TestCycle{})
+
+			// Assert the parent has been applied and the child stack has not been applied
+			parent := stackaddrs.AbsComponentToInstance(test.parent, addrs.NoKey)
+			parentID := state.ResultsForComponent(parent)[addrs.OutputValue{Name: "id"}].AsString()
+			child := stackaddrs.AbsComponentToInstance(stackaddrs.AbsComponent{
+				Stack: call.Stack.Child(call.Item.Name, addrs.StringKey(parentID)),
+				Item:  stackaddrs.Component{Name: "self"},
+			}, addrs.NoKey)
+			for inst := range state.StackInstances(call) {
+				t.Fatalf("unexpected stack instance %s after deferred apply", inst)
+			}
+
+			// 2. The parent's id is now known, so the next apply can create the child stack
+			plan = tc.Plan(t, ctx, state, TestCycle{planMode: plans.NormalMode})
+			state = tc.Apply(t, ctx, plan, TestCycle{})
+
+			if state.ComponentInstanceResourceInstanceObjects(child).Len() == 0 {
+				t.Fatalf("instance %s has no resource state", child)
+			}
+
+			// 3. Recreating the parent makes the child stack's for_each unknown again, so the
+			// existing child components are potentially orphaned until the next plan
+			store.Delete(parentID)
+			plan = tc.Plan(t, ctx, state, TestCycle{planMode: plans.NormalMode})
+			if !plan.DeferredStackExpansions.Has(call) {
+				t.Fatal("expected stack.child expansion to be deferred with an existing instance")
+			}
+			state = tc.Apply(t, ctx, plan, TestCycle{})
+			if state.ComponentInstanceResourceInstanceObjects(child).Len() == 0 {
+				t.Fatalf("deferred instance %s lost its resource state", child)
+			}
+			if got := state.InputsForComponent(child)[addrs.InputVariable{Name: "input"}]; got == cty.NilVal || got.IsKnown() {
+				t.Fatalf("expected unknown input for deferred instance %s, got %#v", child, got)
+			}
+			if !state.DependenciesForComponent(child).Has(test.parent) {
+				t.Fatalf("deferred instance %s lost its dependency on %s", child, parent)
+			}
+			childComponent := stackaddrs.AbsComponent{Stack: child.Stack, Item: child.Item.Component}
+			if !state.DependentsForComponent(parent).Has(childComponent) {
+				t.Fatalf("%s lost its dependent %s", parent, childComponent)
+			}
+
+			// 4. Keep the old key configured so that a later plan can also create the new
+			// instance without leaving the old one unclaimed.
+			plan = tc.Plan(t, ctx, state, TestCycle{
+				planMode:   plans.NormalMode,
+				planInputs: map[string]cty.Value{"additional_keys": cty.SetVal([]cty.Value{cty.StringVal(parentID)})},
+			})
+			state = tc.Apply(t, ctx, plan, TestCycle{})
+			newID := state.ResultsForComponent(parent)[addrs.OutputValue{Name: "id"}].AsString()
+			newChild := stackaddrs.AbsComponentToInstance(stackaddrs.AbsComponent{
+				Stack: call.Stack.Child(call.Item.Name, addrs.StringKey(newID)),
+				Item:  stackaddrs.Component{Name: "self"},
+			}, addrs.NoKey)
+			if parentID == newID || !state.HasComponentInstance(newChild) || !state.HasComponentInstance(child) {
+				t.Fatalf("expected both %s and %s", newChild, child)
+			}
+		})
+	}
+}
+
+func TestApplyDeferredStackWithNestedComponent(t *testing.T) {
+	ctx := context.Background()
+	lock := depsfile.NewLocks()
+	lock.SetProvider(
+		addrs.NewDefaultProvider("testing"),
+		providerreqs.MustParseVersion("0.1.0"),
+		providerreqs.MustParseVersionConstraints("0.1.0"),
+		providerreqs.PreferredHashes([]providerreqs.Hash{}),
+	)
+	store := stacks_testing_provider.NewResourceStore()
+	tc := TestContext{
+		config: loadMainBundleConfigForTest(t, path.Join("with-single-input-and-output", "deferred-stack-with-nested-component")),
+		providers: map[addrs.Provider]providers.Factory{
+			addrs.NewDefaultProvider("testing"): func() (providers.Interface, error) {
+				return stacks_testing_provider.NewProviderWithData(t, store), nil
+			},
+		},
+		dependencyLocks: *lock,
+	}
+
+	// 1. The root parent is created while the child stack expansion is deferred
+	plan := tc.Plan(t, ctx, nil, TestCycle{planMode: plans.NormalMode})
+	call := stackaddrs.AbsStackCall{Stack: stackaddrs.RootStackInstance, Item: stackaddrs.StackCall{Name: "child"}}
+	if !plan.DeferredStackExpansions.Has(call) {
+		t.Fatal("expected stack.child expansion to be deferred")
+	}
+	state := tc.Apply(t, ctx, plan, TestCycle{})
+	for stack := range state.StackInstances(call) {
+		t.Fatalf("unexpected instance %s of deferred stack", stack)
+	}
+
+	rootParent := mustAbsComponentInstance("component.parent")
+	rootID := state.ResultsForComponent(rootParent)[addrs.OutputValue{Name: "id"}]
+	childStack := call.Stack.Child(call.Item.Name, addrs.StringKey(rootID.AsString()))
+	parent := stackaddrs.AbsComponentToInstance(stackaddrs.AbsComponent{
+		Stack: childStack,
+		Item:  stackaddrs.Component{Name: "parent"},
+	}, addrs.NoKey)
+	childComponent := stackaddrs.AbsComponent{
+		Stack: childStack,
+		Item:  stackaddrs.Component{Name: "child"},
+	}
+
+	// 2. The child stack can now expand, but it's own child component is still deferred.
+	plan = tc.Plan(t, ctx, state, TestCycle{planMode: plans.NormalMode})
+	if plan.DeferredStackExpansions.Len() != 0 {
+		t.Fatal("unexpected deferred stack expansions")
+	}
+	if !plan.DeferredComponentExpansions.Has(childComponent) {
+		t.Fatalf("expected %s expansion to be deferred", childComponent)
+	}
+	state = tc.Apply(t, ctx, plan, TestCycle{})
+	if !state.HasComponentInstance(rootParent) || !state.HasComponentInstance(parent) {
+		t.Fatalf("expected both %s and %s in state", rootParent, parent)
+	}
+	parentID := state.ResultsForComponent(parent)[addrs.OutputValue{Name: "id"}]
+	child := stackaddrs.AbsComponentToInstance(childComponent, addrs.StringKey(parentID.AsString()))
+	for inst := range state.ComponentInstances(childComponent) {
+		t.Fatalf("unexpected component instance %s after deferred apply", inst)
+	}
+
+	// 3. A third plan can finally create the nested child component.
+	plan = tc.Plan(t, ctx, state, TestCycle{planMode: plans.NormalMode})
+	if plan.DeferredComponentExpansions.Len() != 0 || plan.DeferredStackExpansions.Len() != 0 {
+		t.Fatal("unexpected deferred expansions after child became known")
+	}
+	state = tc.Apply(t, ctx, plan, TestCycle{})
+	if !state.HasComponentInstance(rootParent) || !state.HasComponentInstance(parent) {
+		t.Fatalf("expected %s and %s in state", rootParent, parent)
+	}
+	if state.ComponentInstanceResourceInstanceObjects(child).Len() == 0 {
+		t.Fatalf("instance %s has no resource state", child)
+	}
+	got := state.ResultsForComponent(child)[addrs.OutputValue{Name: "id"}]
+	want := cty.StringVal("child:" + parentID.AsString())
+	if !got.RawEquals(want) {
+		t.Fatalf("wrong output for %s: got %#v, want %#v", child, got, want)
 	}
 }
 

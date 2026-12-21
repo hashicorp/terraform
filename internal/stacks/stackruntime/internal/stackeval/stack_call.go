@@ -96,6 +96,10 @@ func (c *StackCall) CheckForEachValue(ctx context.Context, phase EvalPhase) (cty
 			switch {
 
 			case cfg.ForEach != nil:
+				// If the expansion was deferred for this stack call during plan, we can't re-evalute the for_each during apply.
+				if phase == ApplyPhase && c.main.PlanBeingApplied().DeferredStackExpansions.Has(c.addr) {
+					return cty.DynamicVal, diags
+				}
 				result, moreDiags := evaluateForEachExpr(ctx, cfg.ForEach, phase, c.stack, "stack")
 				diags = diags.Append(moreDiags)
 				if diags.HasErrors() {
@@ -252,18 +256,20 @@ func (c *StackCall) checkValid(ctx context.Context, phase EvalPhase) tfdiags.Dia
 	return diags
 }
 
-// PlanChanges implements Plannable to perform "plan-time validation" of the
-// stack call.
+// PlanChanges implements Plannable by validating the stack call and
+// recording any unknown expansion.
 //
 // This does not validate the instances of the stack call or the child stack
 // instances they imply, so the plan walk driver must also call
 // [StackCall.Instances] and explore the child objects directly.
 func (c *StackCall) PlanChanges(ctx context.Context) ([]stackplan.PlannedChange, tfdiags.Diagnostics) {
-	// Stack calls never contribute "planned changes" directly, but we
-	// can potentially generate diagnostics if the call configuration is
-	// invalid. This is therefore more a "plan-time validation" than actually
-	// planning.
-	return nil, c.checkValid(ctx, PlanPhase)
+	_, unknown, diags := c.CheckInstances(ctx, PlanPhase)
+	if !diags.HasErrors() && unknown {
+		return []stackplan.PlannedChange{
+			&stackplan.PlannedChangeDeferredStackExpansion{Addr: c.addr},
+		}, diags
+	}
+	return nil, diags
 }
 
 // References implements Referrer

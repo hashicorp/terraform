@@ -769,6 +769,15 @@ func (c *ComponentInstance) PlanChanges(ctx context.Context) ([]stackplan.Planne
 func (c *ComponentInstance) CheckApply(ctx context.Context) ([]stackstate.AppliedChange, tfdiags.Diagnostics) {
 	var diags tfdiags.Diagnostics
 
+	// A deferred component instance with a wildcard address has no apply result or state to update,
+	// so we can skip input and provider evaluation for it.
+	if c.deferred {
+		result, resultDiags := c.CheckApplyResult(ctx)
+		if result == nil {
+			return nil, resultDiags
+		}
+	}
+
 	// FIXME: We need to report an AppliedChange object for the component
 	// instance itself, and we need to emit "interim" objects representing
 	// the "prior state" (refreshed) in each resource instance change in

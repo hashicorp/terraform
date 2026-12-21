@@ -399,6 +399,9 @@ func TestPlan(t *testing.T) {
 						ProviderConfigAddr: mustDefaultRootProvider("testing"),
 						Schema:             stacks_testing_provider.TestingResourceSchema,
 					},
+					&stackplan.PlannedChangeDeferredComponentExpansion{
+						Addr: mustAbsComponent("component.main"),
+					},
 					&stackplan.PlannedChangeComponentInstance{
 						Addr:          mustAbsComponentInstance("component.main[*]"),
 						PlanApplyable: false, // only deferred changes
@@ -582,6 +585,9 @@ func TestPlan(t *testing.T) {
 					&stackplan.PlannedChangePlannedTimestamp{
 						PlannedTimestamp: fakePlanTimestamp,
 					},
+					&stackplan.PlannedChangeDeferredStackExpansion{
+						Addr: stackaddrs.AbsStackCall{Item: stackaddrs.StackCall{Name: "a"}},
+					},
 					&stackplan.PlannedChangeComponentInstance{
 						Addr: stackaddrs.Absolute(
 							stackaddrs.RootStackInstance.Child("a", addrs.StringKey("deferred")),
@@ -692,6 +698,9 @@ func TestPlan(t *testing.T) {
 					&stackplan.PlannedChangePlannedTimestamp{
 						PlannedTimestamp: fakePlanTimestamp,
 					},
+					&stackplan.PlannedChangeDeferredStackExpansion{
+						Addr: stackaddrs.AbsStackCall{Item: stackaddrs.StackCall{Name: "a"}},
+					},
 					&stackplan.PlannedChangeComponentInstance{
 						Addr: stackaddrs.Absolute(
 							stackaddrs.RootStackInstance.Child("a", addrs.WildcardKey),
@@ -788,6 +797,15 @@ func TestPlan(t *testing.T) {
 					},
 					&stackplan.PlannedChangePlannedTimestamp{
 						PlannedTimestamp: fakePlanTimestamp,
+					},
+					&stackplan.PlannedChangeDeferredStackExpansion{
+						Addr: stackaddrs.AbsStackCall{Item: stackaddrs.StackCall{Name: "a"}},
+					},
+					&stackplan.PlannedChangeDeferredComponentExpansion{
+						Addr: stackaddrs.AbsComponent{
+							Stack: stackaddrs.RootStackInstance.Child("a", addrs.WildcardKey),
+							Item:  stackaddrs.Component{Name: "self"},
+						},
 					},
 					&stackplan.PlannedChangeComponentInstance{
 						Addr: stackaddrs.Absolute(
@@ -3623,6 +3641,9 @@ func TestPlanWithDeferredComponentForEach(t *testing.T) {
 			},
 			DeferredReason: providers.DeferredReasonDeferredPrereq,
 		},
+		&stackplan.PlannedChangeDeferredComponentExpansion{
+			Addr: mustAbsComponent("component.self"),
+		},
 		&stackplan.PlannedChangeComponentInstance{
 			Addr: stackaddrs.Absolute(
 				stackaddrs.RootStackInstance,
@@ -3775,6 +3796,9 @@ func TestPlanWithDeferredComponentReferences(t *testing.T) {
 	wantChanges := []stackplan.PlannedChange{
 		&stackplan.PlannedChangeApplyable{
 			Applyable: true,
+		},
+		&stackplan.PlannedChangeDeferredComponentExpansion{
+			Addr: mustAbsComponent("component.children"),
 		},
 		&stackplan.PlannedChangeComponentInstance{
 			Addr: stackaddrs.Absolute(
@@ -4161,6 +4185,9 @@ func TestPlanWithDeferredProviderForEach(t *testing.T) {
 				Schema: stacks_testing_provider.TestingResourceSchema,
 			},
 			DeferredReason: providers.DeferredReasonProviderConfigUnknown,
+		},
+		&stackplan.PlannedChangeDeferredComponentExpansion{
+			Addr: mustAbsComponent("component.unknown"),
 		},
 		&stackplan.PlannedChangeComponentInstance{
 			Addr: stackaddrs.Absolute(
@@ -5466,6 +5493,9 @@ func TestPlan_RemovedBlocks(t *testing.T) {
 				&stackplan.PlannedChangeApplyable{
 					Applyable: true,
 				},
+				&stackplan.PlannedChangeDeferredComponentExpansion{
+					Addr: mustAbsComponent("component.self"),
+				},
 				&stackplan.PlannedChangeComponentInstance{
 					Addr:          mustAbsComponentInstance("component.self[\"a\"]"),
 					PlanComplete:  false, // has deferred changes
@@ -5612,6 +5642,9 @@ func TestPlan_RemovedBlocks(t *testing.T) {
 			wantPlanChanges: []stackplan.PlannedChange{
 				&stackplan.PlannedChangeApplyable{
 					Applyable: true,
+				},
+				&stackplan.PlannedChangeDeferredComponentExpansion{
+					Addr: mustAbsComponent("component.self"),
 				},
 				&stackplan.PlannedChangeComponentInstance{
 					Addr:          mustAbsComponentInstance("component.self[\"a\"]"),

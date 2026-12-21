@@ -91,6 +91,11 @@ func (c *Component) CheckForEachValue(ctx context.Context, phase EvalPhase) (cty
 			switch {
 
 			case cfg.ForEach != nil:
+				// If the expansion was deferred for this component during plan, we can't re-evalute the for_each during apply.
+				if phase == ApplyPhase && c.main.PlanBeingApplied().DeferredComponentExpansions.Has(c.addr) {
+					return cty.DynamicVal, diags
+				}
+
 				result, moreDiags := evaluateForEachExpr(ctx, cfg.ForEach, phase, c.stack, "component")
 				diags = diags.Append(moreDiags)
 				if diags.HasErrors() {
@@ -300,14 +305,20 @@ func (c *Component) checkValid(ctx context.Context, phase EvalPhase) tfdiags.Dia
 	return diags
 }
 
-// PlanChanges implements Plannable by performing plan-time validation of
-// the component call itself.
+// PlanChanges implements Plannable by validating the component call and
+// recording any unknown expansion.
 //
 // The plan walk driver must call [Component.Instances] and also call
 // PlanChanges for each instance separately in order to produce a complete
 // plan.
 func (c *Component) PlanChanges(ctx context.Context) ([]stackplan.PlannedChange, tfdiags.Diagnostics) {
-	return nil, c.checkValid(ctx, PlanPhase)
+	_, unknown, diags := c.CheckInstances(ctx, PlanPhase)
+	if !diags.HasErrors() && unknown {
+		return []stackplan.PlannedChange{
+			&stackplan.PlannedChangeDeferredComponentExpansion{Addr: c.addr},
+		}, diags
+	}
+	return nil, diags
 }
 
 // References implements Referrer

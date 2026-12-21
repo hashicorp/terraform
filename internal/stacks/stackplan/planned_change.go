@@ -46,6 +46,32 @@ type PlannedChange interface {
 	PlannedChangeProto() (*stacks.PlannedChange, error)
 }
 
+// PlannedChangeDeferredComponentExpansion records components whose instance keys were unknown during planning.
+type PlannedChangeDeferredComponentExpansion struct {
+	Addr stackaddrs.AbsComponent
+}
+
+func (pc *PlannedChangeDeferredComponentExpansion) PlannedChangeProto() (*stacks.PlannedChange, error) {
+	raw, err := anypb.New(&tfstackdata1.PlanDeferredComponentExpansion{ComponentAddr: pc.Addr.String()})
+	if err != nil {
+		return nil, err
+	}
+	return &stacks.PlannedChange{Raw: []*anypb.Any{raw}}, nil
+}
+
+// PlannedChangeDeferredStackExpansion records embedded stacks whose instance keys were unknown during planning.
+type PlannedChangeDeferredStackExpansion struct {
+	Addr stackaddrs.AbsStackCall
+}
+
+func (pc *PlannedChangeDeferredStackExpansion) PlannedChangeProto() (*stacks.PlannedChange, error) {
+	raw, err := anypb.New(&tfstackdata1.PlanDeferredStackExpansion{StackCallAddr: pc.Addr.String()})
+	if err != nil {
+		return nil, err
+	}
+	return &stacks.PlannedChange{Raw: []*anypb.Any{raw}}, nil
+}
+
 // PlannedChangeRootInputValue announces the existence of a root stack input
 // variable and captures its plan-time value so we can make sure to use
 // the same value during the apply phase.

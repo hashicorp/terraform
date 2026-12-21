@@ -290,6 +290,15 @@ func (r *RemovedComponentInstance) PlanChanges(ctx context.Context) ([]stackplan
 func (r *RemovedComponentInstance) CheckApply(ctx context.Context) ([]stackstate.AppliedChange, tfdiags.Diagnostics) {
 	var diags tfdiags.Diagnostics
 
+	// A deferred component instance with a wildcard address has no apply result or state to update,
+	// so we can skip input and provider evaluation for it.
+	if r.deferred {
+		result, resultDiags := r.ApplyResult(ctx)
+		if result == nil {
+			return nil, resultDiags
+		}
+	}
+
 	_, _, moreDiags := EvalProviderValues(ctx, r.main, r.call.config.config.ProviderConfigs, ApplyPhase, r)
 	diags = diags.Append(moreDiags)
 
