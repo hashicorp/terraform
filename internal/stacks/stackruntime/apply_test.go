@@ -5491,9 +5491,10 @@ func TestApplyDeferredProviderForEach(t *testing.T) {
 
 func TestApplyDeferredStackForEach(t *testing.T) {
 	tests := map[string]struct {
-		fixture string
-		parent  stackaddrs.AbsComponent
-		call    stackaddrs.AbsStackCall
+		fixture                   string
+		parent                    stackaddrs.AbsComponent
+		call                      stackaddrs.AbsStackCall
+		expectedWildcardDependent stackaddrs.AbsComponent
 	}{
 		"root": {
 			fixture: "deferred-stack-for-each-from-component",
@@ -5502,6 +5503,10 @@ func TestApplyDeferredStackForEach(t *testing.T) {
 				Stack: stackaddrs.RootStackInstance,
 				Item:  stackaddrs.StackCall{Name: "child"},
 			},
+			expectedWildcardDependent: stackaddrs.AbsComponent{
+				Stack: stackaddrs.RootStackInstance.Child("child", addrs.WildcardKey),
+				Item:  stackaddrs.Component{Name: "self"},
+			},
 		},
 		"nested": {
 			fixture: "deferred-stack-for-each-in-stack",
@@ -5509,6 +5514,10 @@ func TestApplyDeferredStackForEach(t *testing.T) {
 			call: stackaddrs.AbsStackCall{
 				Stack: stackaddrs.RootStackInstance.Child("outer", addrs.NoKey),
 				Item:  stackaddrs.StackCall{Name: "child"},
+			},
+			expectedWildcardDependent: stackaddrs.AbsComponent{
+				Stack: stackaddrs.RootStackInstance.Child("outer", addrs.NoKey).Child("child", addrs.WildcardKey),
+				Item:  stackaddrs.Component{Name: "self"},
 			},
 		},
 	}
@@ -5543,6 +5552,16 @@ func TestApplyDeferredStackForEach(t *testing.T) {
 			}
 			state := tc.Apply(t, ctx, plan, TestCycle{})
 
+			parentInstance := stackaddrs.AbsComponentToInstance(test.parent, addrs.NoKey)
+			parentPlan := plan.GetComponent(parentInstance)
+			if parentPlan == nil || !parentPlan.Dependents.Has(test.expectedWildcardDependent) {
+				t.Fatalf("expected the plan for %s to record wildcard dependent %s", parentInstance, test.expectedWildcardDependent)
+			}
+
+			// Wildcard dependents are not persisted to state, despite being present in the plan.
+			if state.DependentsForComponent(parentInstance).Has(test.expectedWildcardDependent) {
+				t.Fatalf("wildcard dependent %s was persisted for %s", test.expectedWildcardDependent, parentInstance)
+			}
 			// Assert the parent has been applied and the child stack has not been applied
 			parent := stackaddrs.AbsComponentToInstance(test.parent, addrs.NoKey)
 			parentID := state.ResultsForComponent(parent)[addrs.OutputValue{Name: "id"}].AsString()
