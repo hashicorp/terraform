@@ -46,6 +46,11 @@ type Plan struct {
 	// instance.
 	Root *StackInstance
 
+	// Deferred expansions record unknown instance keys independently of any
+	// existing instances that were also included in the plan.
+	DeferredComponentExpansions collections.Set[stackaddrs.AbsComponent]
+	DeferredStackExpansions     collections.Set[stackaddrs.AbsStackCall]
+
 	// The raw representation of the raw state that was provided in the request
 	// to create the plan. We use this primarily to perform mundane state
 	// data structure maintenence operations, such as discarding keys that

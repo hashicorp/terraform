@@ -408,3 +408,13 @@ message DynamicValue {
     tfplan.DynamicValue value = 1;
     repeated tfplan.Path sensitive_paths = 2;
 }
+
+// Records a component whose instance keys were unknown during planning.
+message PlanDeferredComponentExpansion {
+    string component_addr = 1;
+}
+
+// Records an embedded stack whose instance keys were unknown during planning.
+message PlanDeferredStackExpansion {
+    string stack_call_addr = 1;
+}

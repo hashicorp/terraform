@@ -6,8 +6,12 @@ package stackaddrs
 import (
 	"strings"
 
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
+
 	"github.com/hashicorp/terraform/internal/addrs"
 	"github.com/hashicorp/terraform/internal/collections"
+	"github.com/hashicorp/terraform/internal/tfdiags"
 )
 
 // Stack represents the address of a stack within the tree of stacks.
@@ -202,3 +206,32 @@ type stackInstanceUniqueKey string
 
 // IsUniqueKey implements collections.UniqueKey.
 func (stackInstanceUniqueKey) IsUniqueKey(StackInstance) {}
+
+func ParsePartialStackInstanceStr(s string) (StackInstance, tfdiags.Diagnostics) {
+	var diags tfdiags.Diagnostics
+	traversal, hclDiags := hclsyntax.ParseTraversalPartial([]byte(s), "", hcl.InitialPos)
+	diags = diags.Append(hclDiags)
+	if diags.HasErrors() {
+		return nil, diags
+	}
+
+	addr, remain, moreDiags := parseInStackInstancePrefix(traversal)
+	diags = diags.Append(moreDiags)
+	if diags.HasErrors() {
+		return nil, diags
+	}
+	if len(addr) == 0 || len(remain) != 0 {
+		rng := traversal.SourceRange()
+		if len(remain) != 0 {
+			rng = remain.SourceRange()
+		}
+		diags = diags.Append(&hcl.Diagnostic{
+			Severity: hcl.DiagError,
+			Summary:  "Invalid stack instance address",
+			Detail:   "Expected an embedded stack instance address.",
+			Subject:  &rng,
+		})
+		return nil, diags
+	}
+	return addr, diags
+}

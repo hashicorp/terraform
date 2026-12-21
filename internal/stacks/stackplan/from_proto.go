@@ -100,6 +100,26 @@ func (l *Loader) AddRaw(rawMsg *anypb.Any) error {
 			return fmt.Errorf("invalid plan timestamp %q", msg.PlanTimestamp)
 		}
 
+	case *tfstackdata1.PlanDeferredComponentExpansion:
+		addr, diags := stackaddrs.ParsePartialComponentInstanceStr(msg.ComponentAddr)
+		if diags.HasErrors() || addr.Item.Key != addrs.NoKey {
+			return fmt.Errorf("invalid deferred component expansion address %q", msg.ComponentAddr)
+		}
+		if l.ret.DeferredComponentExpansions.Len() == 0 {
+			l.ret.DeferredComponentExpansions = collections.NewSet[stackaddrs.AbsComponent]()
+		}
+		l.ret.DeferredComponentExpansions.Add(stackaddrs.AbsComponent{Stack: addr.Stack, Item: addr.Item.Component})
+
+	case *tfstackdata1.PlanDeferredStackExpansion:
+		addr, diags := stackaddrs.ParsePartialStackInstanceStr(msg.StackCallAddr)
+		if diags.HasErrors() || len(addr) == 0 || addr[len(addr)-1].Key != addrs.NoKey {
+			return fmt.Errorf("invalid deferred stack expansion address %q", msg.StackCallAddr)
+		}
+		if l.ret.DeferredStackExpansions.Len() == 0 {
+			l.ret.DeferredStackExpansions = collections.NewSet[stackaddrs.AbsStackCall]()
+		}
+		l.ret.DeferredStackExpansions.Add(addr.Call())
+
 	case *tfstackdata1.DeletedRootOutputValue:
 		l.ret.DeletedOutputValues.Add(stackaddrs.OutputValue{Name: msg.Name})
 
@@ -154,7 +174,7 @@ func (l *Loader) AddRaw(rawMsg *anypb.Any) error {
 			// NOTE: We're using the component _instance_ address parser
 			// here, but we really want just components, so we'll need to
 			// check afterwards to make sure we don't have an instance key.
-			addr, diags := stackaddrs.ParseAbsComponentInstanceStr(rawAddr)
+			addr, diags := stackaddrs.ParsePartialComponentInstanceStr(rawAddr)
 			if diags.HasErrors() {
 				return fmt.Errorf("invalid component address syntax in %q", rawAddr)
 			}

@@ -1364,6 +1364,96 @@ func (x *DynamicValue) GetSensitivePaths() []*planproto.Path {
 	return nil
 }
 
+// Records a component whose instance keys were unknown during planning.
+type PlanDeferredComponentExpansion struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ComponentAddr string                 `protobuf:"bytes,1,opt,name=component_addr,json=componentAddr,proto3" json:"component_addr,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PlanDeferredComponentExpansion) Reset() {
+	*x = PlanDeferredComponentExpansion{}
+	mi := &file_tfstackdata1_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlanDeferredComponentExpansion) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlanDeferredComponentExpansion) ProtoMessage() {}
+
+func (x *PlanDeferredComponentExpansion) ProtoReflect() protoreflect.Message {
+	mi := &file_tfstackdata1_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlanDeferredComponentExpansion.ProtoReflect.Descriptor instead.
+func (*PlanDeferredComponentExpansion) Descriptor() ([]byte, []int) {
+	return file_tfstackdata1_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *PlanDeferredComponentExpansion) GetComponentAddr() string {
+	if x != nil {
+		return x.ComponentAddr
+	}
+	return ""
+}
+
+// Records an embedded stack whose instance keys were unknown during planning.
+type PlanDeferredStackExpansion struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	StackCallAddr string                 `protobuf:"bytes,1,opt,name=stack_call_addr,json=stackCallAddr,proto3" json:"stack_call_addr,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PlanDeferredStackExpansion) Reset() {
+	*x = PlanDeferredStackExpansion{}
+	mi := &file_tfstackdata1_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlanDeferredStackExpansion) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlanDeferredStackExpansion) ProtoMessage() {}
+
+func (x *PlanDeferredStackExpansion) ProtoReflect() protoreflect.Message {
+	mi := &file_tfstackdata1_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlanDeferredStackExpansion.ProtoReflect.Descriptor instead.
+func (*PlanDeferredStackExpansion) Descriptor() ([]byte, []int) {
+	return file_tfstackdata1_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *PlanDeferredStackExpansion) GetStackCallAddr() string {
+	if x != nil {
+		return x.StackCallAddr
+	}
+	return ""
+}
+
 var File_tfstackdata1_proto protoreflect.FileDescriptor
 
 const file_tfstackdata1_proto_rawDesc = "" +
@@ -1464,7 +1554,11 @@ const file_tfstackdata1_proto_rawDesc = "" +
 	"\aDAMAGED\x10\x02\"q\n" +
 	"\fDynamicValue\x12*\n" +
 	"\x05value\x18\x01 \x01(\v2\x14.tfplan.DynamicValueR\x05value\x125\n" +
-	"\x0fsensitive_paths\x18\x02 \x03(\v2\f.tfplan.PathR\x0esensitivePathsb\x06proto3"
+	"\x0fsensitive_paths\x18\x02 \x03(\v2\f.tfplan.PathR\x0esensitivePaths\"G\n" +
+	"\x1ePlanDeferredComponentExpansion\x12%\n" +
+	"\x0ecomponent_addr\x18\x01 \x01(\tR\rcomponentAddr\"D\n" +
+	"\x1aPlanDeferredStackExpansion\x12&\n" +
+	"\x0fstack_call_addr\x18\x01 \x01(\tR\rstackCallAddrb\x06proto3"
 
 var (
 	file_tfstackdata1_proto_rawDescOnce sync.Once
@@ -1479,7 +1573,7 @@ func file_tfstackdata1_proto_rawDescGZIP() []byte {
 }
 
 var file_tfstackdata1_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_tfstackdata1_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
+var file_tfstackdata1_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
 var file_tfstackdata1_proto_goTypes = []any{
 	(StateResourceInstanceObjectV1_Status)(0),  // 0: tfstackdata1.StateResourceInstanceObjectV1.Status
 	(*PlanHeader)(nil),                         // 1: tfstackdata1.PlanHeader
@@ -1500,44 +1594,46 @@ var file_tfstackdata1_proto_goTypes = []any{
 	(*StateComponentInstanceV1)(nil),           // 16: tfstackdata1.StateComponentInstanceV1
 	(*StateResourceInstanceObjectV1)(nil),      // 17: tfstackdata1.StateResourceInstanceObjectV1
 	(*DynamicValue)(nil),                       // 18: tfstackdata1.DynamicValue
-	nil,                                        // 19: tfstackdata1.PlanComponentInstance.PlannedInputValuesEntry
-	nil,                                        // 20: tfstackdata1.PlanComponentInstance.PlannedOutputValuesEntry
-	nil,                                        // 21: tfstackdata1.StateComponentInstanceV1.OutputValuesEntry
-	nil,                                        // 22: tfstackdata1.StateComponentInstanceV1.InputVariablesEntry
-	(*anypb.Any)(nil),                          // 23: google.protobuf.Any
-	(*planproto.FunctionCallHash)(nil),         // 24: tfplan.FunctionCallHash
-	(planproto.Action)(0),                      // 25: tfplan.Action
-	(planproto.Mode)(0),                        // 26: tfplan.Mode
-	(*planproto.CheckResults)(nil),             // 27: tfplan.CheckResults
-	(*planproto.ResourceInstanceChange)(nil),   // 28: tfplan.ResourceInstanceChange
-	(*planproto.Deferred)(nil),                 // 29: tfplan.Deferred
-	(*planproto.ActionInvocationInstance)(nil), // 30: tfplan.ActionInvocationInstance
-	(*planproto.Path)(nil),                     // 31: tfplan.Path
-	(*planproto.DynamicValue)(nil),             // 32: tfplan.DynamicValue
+	(*PlanDeferredComponentExpansion)(nil),     // 19: tfstackdata1.PlanDeferredComponentExpansion
+	(*PlanDeferredStackExpansion)(nil),         // 20: tfstackdata1.PlanDeferredStackExpansion
+	nil,                                        // 21: tfstackdata1.PlanComponentInstance.PlannedInputValuesEntry
+	nil,                                        // 22: tfstackdata1.PlanComponentInstance.PlannedOutputValuesEntry
+	nil,                                        // 23: tfstackdata1.StateComponentInstanceV1.OutputValuesEntry
+	nil,                                        // 24: tfstackdata1.StateComponentInstanceV1.InputVariablesEntry
+	(*anypb.Any)(nil),                          // 25: google.protobuf.Any
+	(*planproto.FunctionCallHash)(nil),         // 26: tfplan.FunctionCallHash
+	(planproto.Action)(0),                      // 27: tfplan.Action
+	(planproto.Mode)(0),                        // 28: tfplan.Mode
+	(*planproto.CheckResults)(nil),             // 29: tfplan.CheckResults
+	(*planproto.ResourceInstanceChange)(nil),   // 30: tfplan.ResourceInstanceChange
+	(*planproto.Deferred)(nil),                 // 31: tfplan.Deferred
+	(*planproto.ActionInvocationInstance)(nil), // 32: tfplan.ActionInvocationInstance
+	(*planproto.Path)(nil),                     // 33: tfplan.Path
+	(*planproto.DynamicValue)(nil),             // 34: tfplan.DynamicValue
 }
 var file_tfstackdata1_proto_depIdxs = []int32{
-	23, // 0: tfstackdata1.PlanPriorStateElem.raw:type_name -> google.protobuf.Any
+	25, // 0: tfstackdata1.PlanPriorStateElem.raw:type_name -> google.protobuf.Any
 	18, // 1: tfstackdata1.PlanRootInputValue.value:type_name -> tfstackdata1.DynamicValue
-	24, // 2: tfstackdata1.FunctionResults.function_results:type_name -> tfplan.FunctionCallHash
-	19, // 3: tfstackdata1.PlanComponentInstance.planned_input_values:type_name -> tfstackdata1.PlanComponentInstance.PlannedInputValuesEntry
-	25, // 4: tfstackdata1.PlanComponentInstance.planned_action:type_name -> tfplan.Action
-	26, // 5: tfstackdata1.PlanComponentInstance.mode:type_name -> tfplan.Mode
-	20, // 6: tfstackdata1.PlanComponentInstance.planned_output_values:type_name -> tfstackdata1.PlanComponentInstance.PlannedOutputValuesEntry
-	27, // 7: tfstackdata1.PlanComponentInstance.planned_check_results:type_name -> tfplan.CheckResults
-	24, // 8: tfstackdata1.PlanComponentInstance.function_results:type_name -> tfplan.FunctionCallHash
-	28, // 9: tfstackdata1.PlanResourceInstanceChangePlanned.change:type_name -> tfplan.ResourceInstanceChange
+	26, // 2: tfstackdata1.FunctionResults.function_results:type_name -> tfplan.FunctionCallHash
+	21, // 3: tfstackdata1.PlanComponentInstance.planned_input_values:type_name -> tfstackdata1.PlanComponentInstance.PlannedInputValuesEntry
+	27, // 4: tfstackdata1.PlanComponentInstance.planned_action:type_name -> tfplan.Action
+	28, // 5: tfstackdata1.PlanComponentInstance.mode:type_name -> tfplan.Mode
+	22, // 6: tfstackdata1.PlanComponentInstance.planned_output_values:type_name -> tfstackdata1.PlanComponentInstance.PlannedOutputValuesEntry
+	29, // 7: tfstackdata1.PlanComponentInstance.planned_check_results:type_name -> tfplan.CheckResults
+	26, // 8: tfstackdata1.PlanComponentInstance.function_results:type_name -> tfplan.FunctionCallHash
+	30, // 9: tfstackdata1.PlanResourceInstanceChangePlanned.change:type_name -> tfplan.ResourceInstanceChange
 	17, // 10: tfstackdata1.PlanResourceInstanceChangePlanned.prior_state:type_name -> tfstackdata1.StateResourceInstanceObjectV1
-	29, // 11: tfstackdata1.PlanDeferredResourceInstanceChange.deferred:type_name -> tfplan.Deferred
+	31, // 11: tfstackdata1.PlanDeferredResourceInstanceChange.deferred:type_name -> tfplan.Deferred
 	11, // 12: tfstackdata1.PlanDeferredResourceInstanceChange.change:type_name -> tfstackdata1.PlanResourceInstanceChangePlanned
-	30, // 13: tfstackdata1.PlanActionInvocationPlanned.invocation:type_name -> tfplan.ActionInvocationInstance
-	29, // 14: tfstackdata1.PlanDeferredActionInvocation.deferred:type_name -> tfplan.Deferred
+	32, // 13: tfstackdata1.PlanActionInvocationPlanned.invocation:type_name -> tfplan.ActionInvocationInstance
+	31, // 14: tfstackdata1.PlanDeferredActionInvocation.deferred:type_name -> tfplan.Deferred
 	13, // 15: tfstackdata1.PlanDeferredActionInvocation.invocation:type_name -> tfstackdata1.PlanActionInvocationPlanned
-	21, // 16: tfstackdata1.StateComponentInstanceV1.output_values:type_name -> tfstackdata1.StateComponentInstanceV1.OutputValuesEntry
-	22, // 17: tfstackdata1.StateComponentInstanceV1.input_variables:type_name -> tfstackdata1.StateComponentInstanceV1.InputVariablesEntry
-	31, // 18: tfstackdata1.StateResourceInstanceObjectV1.sensitive_paths:type_name -> tfplan.Path
+	23, // 16: tfstackdata1.StateComponentInstanceV1.output_values:type_name -> tfstackdata1.StateComponentInstanceV1.OutputValuesEntry
+	24, // 17: tfstackdata1.StateComponentInstanceV1.input_variables:type_name -> tfstackdata1.StateComponentInstanceV1.InputVariablesEntry
+	33, // 18: tfstackdata1.StateResourceInstanceObjectV1.sensitive_paths:type_name -> tfplan.Path
 	0,  // 19: tfstackdata1.StateResourceInstanceObjectV1.status:type_name -> tfstackdata1.StateResourceInstanceObjectV1.Status
-	32, // 20: tfstackdata1.DynamicValue.value:type_name -> tfplan.DynamicValue
-	31, // 21: tfstackdata1.DynamicValue.sensitive_paths:type_name -> tfplan.Path
+	34, // 20: tfstackdata1.DynamicValue.value:type_name -> tfplan.DynamicValue
+	33, // 21: tfstackdata1.DynamicValue.sensitive_paths:type_name -> tfplan.Path
 	18, // 22: tfstackdata1.PlanComponentInstance.PlannedInputValuesEntry.value:type_name -> tfstackdata1.DynamicValue
 	18, // 23: tfstackdata1.PlanComponentInstance.PlannedOutputValuesEntry.value:type_name -> tfstackdata1.DynamicValue
 	18, // 24: tfstackdata1.StateComponentInstanceV1.OutputValuesEntry.value:type_name -> tfstackdata1.DynamicValue
@@ -1560,7 +1656,7 @@ func file_tfstackdata1_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_tfstackdata1_proto_rawDesc), len(file_tfstackdata1_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   22,
+			NumMessages:   24,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

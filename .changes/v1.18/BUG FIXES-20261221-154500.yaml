@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'stacks: Allow `for_each` sets containing unknown elements to defer instead of panicking during plan'
+time: 2026-12-21T15:45:00.364292-05:00
+custom:
+    Issue: "39647"

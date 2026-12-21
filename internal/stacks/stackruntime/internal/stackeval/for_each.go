@@ -146,9 +146,9 @@ func evaluateForEachExpr(ctx context.Context, expr hcl.Expression, phase EvalPha
 //
 // If maybeForEachVal is non-nil then it must be a non-error result from
 // an earlier call to [evaluateForEachExpr] which analyzed the given for_each
-// expression. If the value is unknown then the result will be nil. Otherwise,
-// the result is guaranteed to be a non-nil map with the same number of elements
-// as the given for_each collection/structure.
+// expression. If the value is unknown, or is a set with unknown elements,
+// then the result will be nil. Otherwise, the result is guaranteed to be a
+// non-nil map with the same number of elements as the given for_each collection/structure.
 //
 // If maybeForEach value is non-nil but not a valid value produced by
 // [evaluateForEachExpr] then the behavior is unpredictable, including the
@@ -162,6 +162,10 @@ func instancesMap[T any](maybeForEachVal cty.Value, makeInst func(addrs.Instance
 
 	case !maybeForEachVal.IsKnown():
 		// This is temporary to gradually rollout support for unknown for_each values
+		return instancesResult[T]{nil, true}
+
+	case maybeForEachVal.Type().IsSetType() && !maybeForEachVal.IsWhollyKnown():
+		// Set elements are instance keys, so all must be known to expand.
 		return instancesResult[T]{nil, true}
 
 	default:

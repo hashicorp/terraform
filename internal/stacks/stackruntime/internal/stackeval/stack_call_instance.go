@@ -147,12 +147,9 @@ func (c *StackCallInstance) checkValid(ctx context.Context, phase EvalPhase) tfd
 // PlanChanges implements Plannable by performing plan-time validation of
 // all of the per-instance arguments in the stack call configuration.
 //
-// This does not check the child stack instance implied by the call, so the
-// plan walk driver must call [StackCallInstance.CalledStack] and explore
-// it and all of its contents too.
+// This does not produce planned changes or check the child stack instance, so
+// the plan walk driver must also explore the child stack and its contents.
 func (c *StackCallInstance) PlanChanges(ctx context.Context) ([]stackplan.PlannedChange, tfdiags.Diagnostics) {
-	// This is really just a "plan-time validation" behavior, since stack
-	// calls never contribute directly to the planned changes.
 	return nil, c.checkValid(ctx, PlanPhase)
 }
 

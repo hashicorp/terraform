@@ -272,6 +272,30 @@ func TestInstancesMap(t *testing.T) {
 				UnknownForEachUnsupported: nil,
 			},
 		},
+		{
+			"set with unknown element",
+			cty.SetVal([]cty.Value{cty.StringVal("known"), cty.UnknownVal(cty.String)}),
+			Expectation{
+				UnknownValue:              true,
+				UnknownForEachSupported:   nil,
+				UnknownForEachUnsupported: nil,
+			},
+		},
+		{
+			"map with unknown value",
+			cty.MapVal(map[string]cty.Value{"known": cty.UnknownVal(cty.String)}),
+			Expectation{
+				UnknownForEachSupported: map[addrs.InstanceKey]InstanceObj{
+					addrs.StringKey("known"): {
+						Key: addrs.StringKey("known"),
+						Rep: instances.RepetitionData{
+							EachKey:   cty.StringVal("known"),
+							EachValue: cty.UnknownVal(cty.String),
+						},
+					},
+				},
+			},
+		},
 
 		// Empties
 		{

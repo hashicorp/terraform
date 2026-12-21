@@ -10,6 +10,7 @@ import (
 	"github.com/zclconf/go-cty/cty"
 
 	"github.com/hashicorp/terraform/internal/addrs"
+	"github.com/hashicorp/terraform/internal/collections"
 	"github.com/hashicorp/terraform/internal/lang/marks"
 	"github.com/hashicorp/terraform/internal/plans"
 	"github.com/hashicorp/terraform/internal/providers"
@@ -155,8 +156,8 @@ func FromState(ctx context.Context, state *states.State, plan *stackplan.Compone
 				Item:  addr.Item.Component,
 			},
 			ComponentInstanceAddr: addr,
-			Dependents:            plan.Dependents,
-			Dependencies:          plan.Dependencies,
+			Dependents:            removeComponentsInWildcardStacks(plan.Dependents),
+			Dependencies:          removeComponentsInWildcardStacks(plan.Dependencies),
 			OutputValues:          make(map[addrs.OutputValue]cty.Value, len(state.RootOutputValues)),
 			InputVariables:        make(map[addrs.InputVariable]cty.Value, len(applyTimeInputs.Type().AttributeTypes())),
 		}
@@ -174,4 +175,23 @@ func FromState(ctx context.Context, state *states.State, plan *stackplan.Compone
 	}
 
 	return changes, diags
+}
+
+// removeComponentsInWildcardStacks excludes wildcard addresses from persisted
+// dependencies and dependents, which appears when a stack expansion is deferred.
+func removeComponentsInWildcardStacks(in collections.Set[stackaddrs.AbsComponent]) collections.Set[stackaddrs.AbsComponent] {
+	ret := collections.NewSet[stackaddrs.AbsComponent]()
+	for addr := range in.All() {
+		hasWildcardKey := false
+		for _, step := range addr.Stack {
+			if step.Key == addrs.WildcardKey {
+				hasWildcardKey = true
+				break
+			}
+		}
+		if !hasWildcardKey {
+			ret.Add(addr)
+		}
+	}
+	return ret
 }

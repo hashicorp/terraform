@@ -102,42 +102,44 @@ func ApplyPlan(ctx context.Context, config *stackconfig.Config, plan *stackplan.
 
 						matchedUnknownBlock := false
 
-					Blocks:
-						for _, block := range removed {
-							if insts, unknown := block.InstancesFor(ctx, stack.addr, ApplyPhase); unknown {
-								matchedUnknownBlock = true
-							} else {
-								for _, i := range insts {
-									if i.from.Item.Key == addr.Item.Key {
+						if !stack.deferred {
+						Blocks:
+							for _, block := range removed {
+								if insts, unknown := block.InstancesFor(ctx, stack.addr, ApplyPhase); unknown {
+									matchedUnknownBlock = true
+								} else {
+									for _, i := range insts {
+										if i.from.Item.Key == addr.Item.Key {
+											inst = i
+											break Blocks
+										}
+									}
+								}
+							}
+
+							if component != nil {
+								if insts, unknown := component.Instances(ctx, ApplyPhase); unknown {
+									matchedUnknownBlock = true
+								} else {
+									if i, ok := insts[addr.Item.Key]; ok {
+										if inst != nil {
+											var diags tfdiags.Diagnostics
+											diags = diags.Append(tfdiags.Sourceless(
+												tfdiags.Error,
+												"Invalid component instance",
+												fmt.Sprintf("There was a plan for %s, which matched both removed and component blocks.", addr),
+											))
+											log.Printf("[ERROR] stackeval: %s has both a component and a removed block that point to the same address", addr)
+											span.SetStatus(codes.Error, "both component and removed block present")
+											return nil, diags
+										}
 										inst = i
-										break Blocks
 									}
 								}
 							}
 						}
 
-						if component != nil {
-							if insts, unknown := component.Instances(ctx, ApplyPhase); unknown {
-								matchedUnknownBlock = true
-							} else {
-								if i, ok := insts[addr.Item.Key]; ok {
-									if inst != nil {
-										var diags tfdiags.Diagnostics
-										diags = diags.Append(tfdiags.Sourceless(
-											tfdiags.Error,
-											"Invalid component instance",
-											fmt.Sprintf("There was a plan for %s, which matched both removed and component blocks.", addr),
-										))
-										log.Printf("[ERROR] stackeval: %s has both a component and a removed block that point to the same address", addr)
-										span.SetStatus(codes.Error, "both component and removed block present")
-										return nil, diags
-									}
-									inst = i
-								}
-							}
-						}
-
-						if inst == nil && !matchedUnknownBlock {
+						if !stack.deferred && inst == nil && !matchedUnknownBlock {
 							var diags tfdiags.Diagnostics
 							diags = diags.Append(tfdiags.Sourceless(
 								tfdiags.Error,
@@ -168,7 +170,7 @@ func ApplyPlan(ctx context.Context, config *stackconfig.Config, plan *stackplan.
 							return nil, diags
 						}
 
-						if matchedUnknownBlock && inst == nil {
+						if stack.deferred || (matchedUnknownBlock && inst == nil) {
 							log.Printf("[TRACE] stackeval: %s matched an unknown block so returning prior state unchanged.", addr)
 							span.SetStatus(codes.Ok, "apply unknown")
 

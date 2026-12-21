@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"testing"
@@ -209,7 +210,8 @@ func (tc TestContext) Apply(t *testing.T, ctx context.Context, plan *stackplan.P
 		cycle.wantAppliedHooks.Validate(t, &capturedHooks.ExpectedHooks)
 	}
 
-	stateLoader := stackstate.NewLoader()
+	// Applied changes are patch updates to the previous raw state.
+	rawState := maps.Clone(plan.PrevRunStateRaw)
 	for _, change := range changes {
 		proto, err := change.AppliedChangeProto()
 		if err != nil {
@@ -218,14 +220,16 @@ func (tc TestContext) Apply(t *testing.T, ctx context.Context, plan *stackplan.P
 
 		for _, rawMsg := range proto.Raw {
 			if rawMsg.Value == nil {
-				// This is a removal notice, so we don't need to add it to the
-				// state.
+				delete(rawState, rawMsg.Key)
 				continue
 			}
-			err = stateLoader.AddRaw(rawMsg.Key, rawMsg.Value)
-			if err != nil {
-				t.Fatal(err)
-			}
+			rawState[rawMsg.Key] = rawMsg.Value
+		}
+	}
+	stateLoader := stackstate.NewLoader()
+	for key, value := range rawState {
+		if err := stateLoader.AddRaw(key, value); err != nil {
+			t.Fatal(err)
 		}
 	}
 	return stateLoader.State()
@@ -417,6 +421,10 @@ func plannedChangeSortKey(change stackplan.PlannedChange) string {
 		return change.Addr.String()
 	case *stackplan.PlannedChangeComponentInstance:
 		return change.Addr.String()
+	case *stackplan.PlannedChangeDeferredComponentExpansion:
+		return change.Addr.String() + " (deferred expansion)"
+	case *stackplan.PlannedChangeDeferredStackExpansion:
+		return change.Addr.String() + " (deferred expansion)"
 	case *stackplan.PlannedChangeComponentInstanceRemoved:
 		return change.Addr.String()
 	case *stackplan.PlannedChangeResourceInstancePlanned:
