@@ -5683,6 +5683,82 @@ func TestApplyDeferredStackWithNestedComponent(t *testing.T) {
 	}
 }
 
+// TestApplyDeferredForEachWithUnknownSetElement verifies that one unknown set
+// element defers all instances, including known elements, across components and
+// stacks until the full set is known.
+func TestApplyDeferredForEachWithUnknownSetElement(t *testing.T) {
+	ctx := context.Background()
+	lock := depsfile.NewLocks()
+	lock.SetProvider(
+		addrs.NewDefaultProvider("testing"),
+		providerreqs.MustParseVersion("0.1.0"),
+		providerreqs.MustParseVersionConstraints("0.1.0"),
+		providerreqs.PreferredHashes([]providerreqs.Hash{}),
+	)
+	store := stacks_testing_provider.NewResourceStore()
+	tc := TestContext{
+		config: loadMainBundleConfigForTest(t, path.Join("with-single-input-and-output", "deferred-for-each-with-unknown-set-element")),
+		providers: map[addrs.Provider]providers.Factory{
+			addrs.NewDefaultProvider("testing"): func() (providers.Interface, error) {
+				return stacks_testing_provider.NewProviderWithData(t, store), nil
+			},
+		},
+		dependencyLocks: *lock,
+	}
+
+	parent := mustAbsComponentInstance("component.parent")
+	directChild := mustAbsComponent("component.direct_child")
+	byProvider := mustAbsComponent("component.by_provider")
+	call := stackaddrs.AbsStackCall{Stack: stackaddrs.RootStackInstance, Item: stackaddrs.StackCall{Name: "child"}}
+
+	// 1. First create the parent component, all the consuming expansions are deferred
+	// despite having a known set. (at least one element is unknown)
+	plan := tc.Plan(t, ctx, nil, TestCycle{planMode: plans.NormalMode})
+	if !plan.DeferredComponentExpansions.Has(directChild) || !plan.DeferredComponentExpansions.Has(byProvider) || !plan.DeferredStackExpansions.Has(call) {
+		t.Fatal("expected component and stack expansions to be deferred")
+	}
+	state := tc.Apply(t, ctx, plan, TestCycle{})
+	parentID := state.ResultsForComponent(parent)[addrs.OutputValue{Name: "id"}]
+	for _, component := range []stackaddrs.AbsComponent{directChild, byProvider} {
+		for inst := range state.ComponentInstances(component) {
+			t.Fatalf("unexpected component instance %s after deferred apply", inst)
+		}
+	}
+	for stack := range state.StackInstances(call) {
+		t.Fatalf("unexpected stack instance %s after deferred apply", stack)
+	}
+
+	// 2. The next plan can expand both the fixed and newly known keys in the set.
+	plan = tc.Plan(t, ctx, state, TestCycle{planMode: plans.NormalMode})
+	if plan.DeferredComponentExpansions.Len() != 0 || plan.DeferredStackExpansions.Len() != 0 {
+		t.Fatal("unexpected deferred expansion after parent apply")
+	}
+	state = tc.Apply(t, ctx, plan, TestCycle{})
+
+	expectedComponents := []struct {
+		addrFormat  string
+		inputPrefix string
+	}{
+		{`component.direct_child[%q]`, "direct:"},
+		{`component.by_provider[%q]`, "provider:"},
+		{`stack.child[%q].component.self`, "stack:"},
+	}
+	for _, key := range []string{"fixed", parentID.AsString()} {
+		for _, expectedComponent := range expectedComponents {
+			addr := mustAbsComponentInstance(fmt.Sprintf(expectedComponent.addrFormat, key))
+			if state.ComponentInstanceResourceInstanceObjects(addr).Len() == 0 {
+				t.Errorf("expected resource state for %s", addr)
+				continue
+			}
+			got := state.InputsForComponent(addr)[addrs.InputVariable{Name: "id"}]
+			want := cty.StringVal(expectedComponent.inputPrefix + key)
+			if !got.RawEquals(want) {
+				t.Errorf("wrong input for %s: got %#v, want %#v", addr, got, want)
+			}
+		}
+	}
+}
+
 func planForApplyTest(t *testing.T, ctx context.Context, req PlanRequest) *stackplan.Plan {
 	t.Helper()
 
