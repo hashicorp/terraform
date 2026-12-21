@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'stacks: Fixed various bugs that occur when a `for_each` argument for a component, provider, or embedded stack is unknown during plan, then becomes known during apply'
+time: 2026-12-21T15:44:45.493025-05:00
+custom:
+    Issue: "39647"
