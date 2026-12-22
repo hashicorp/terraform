@@ -108,9 +108,19 @@ func TestBackendConfigSignatureV4(t *testing.T) {
 }
 
 func TestBackendConfig_requiresRegion(t *testing.T) {
-	for _, name := range []string{"ALICLOUD_REGION", "ALIBABA_CLOUD_REGION", "ALICLOUD_DEFAULT_REGION"} {
+	// Remove every other source of a region: the environment variables, a
+	// shared credentials profile with a region_id, and that profile as cached
+	// by an earlier test in this run.
+	for _, name := range []string{
+		"ALICLOUD_REGION", "ALIBABA_CLOUD_REGION", "ALICLOUD_DEFAULT_REGION",
+		"ALICLOUD_PROFILE", "ALIBABA_CLOUD_PROFILE",
+		"ALICLOUD_SHARED_CREDENTIALS_FILE", "ALIBABA_CLOUD_CREDENTIALS_FILE",
+	} {
 		t.Setenv(name, "")
 	}
+	cachedProfile := providerConfig
+	providerConfig = nil
+	t.Cleanup(func() { providerConfig = cachedProfile })
 
 	cfg := hcl2shim.HCL2ValueFromConfigValue(map[string]interface{}{
 		"access_key": "test-access-key",

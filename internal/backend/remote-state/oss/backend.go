@@ -323,7 +323,7 @@ func (b *Backend) configure(ctx context.Context) error {
 	// "Invalid signing region in Authorization header", which doesn't point
 	// at the missing setting, so we fail here with an actionable error instead.
 	if region == "" {
-		return fmt.Errorf(`the "region" argument is required: the OSS backend signs requests with Signature V4, which requires the region of the bucket. Set "region" in the backend configuration or the ALICLOUD_REGION environment variable`)
+		return fmt.Errorf(`the "region" argument is required: the OSS backend signs requests with Signature V4, which requires the region of the bucket. Set "region" in the backend configuration, one of the ALICLOUD_REGION, ALIBABA_CLOUD_REGION or ALICLOUD_DEFAULT_REGION environment variables, or "region_id" in the shared credentials profile`)
 	}
 
 	stsEndpoint := d.Get("sts_endpoint").(string)
