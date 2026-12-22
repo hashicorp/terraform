@@ -77,8 +77,8 @@ func (s *Scope) Functions() map[string]function.Function {
 		coreFuncs["filebase64"] = funcs.MakeFileFunc(s.BaseDir, true, immutableResults("filebase64", s.FunctionResults))
 		coreFuncs["filebase64sha256"] = funcs.MakeFileBase64Sha256Func(s.BaseDir, immutableResults("filebase64sha256", s.FunctionResults))
 		coreFuncs["filebase64sha512"] = funcs.MakeFileBase64Sha512Func(s.BaseDir, immutableResults("filebase64sha512", s.FunctionResults))
-		coreFuncs["filemd5"] = funcs.MakeFileMd5Func(s.BaseDir, immutableResults("filemd5", s.FunctionResults))
-		coreFuncs["filesha1"] = funcs.MakeFileSha1Func(s.BaseDir, immutableResults("filesha1", s.FunctionResults))
+		coreFuncs["filemd5"] = MakeFipsRestrictedFunc(funcs.MakeFileMd5Func(s.BaseDir, immutableResults("filemd5", s.FunctionResults)))
+		coreFuncs["filesha1"] = MakeFipsRestrictedFunc(funcs.MakeFileSha1Func(s.BaseDir, immutableResults("filesha1", s.FunctionResults)))
 		coreFuncs["filesha256"] = funcs.MakeFileSha256Func(s.BaseDir, immutableResults("filesha256", s.FunctionResults))
 		coreFuncs["filesha512"] = funcs.MakeFileSha512Func(s.BaseDir, immutableResults("filesha512", s.FunctionResults))
 
@@ -184,7 +184,7 @@ func baseFunctions(baseDir string) map[string]function.Function {
 		"base64gzip":       funcs.Base64GzipFunc,
 		"base64sha256":     funcs.Base64Sha256Func,
 		"base64sha512":     funcs.Base64Sha512Func,
-		"bcrypt":           funcs.BcryptFunc,
+		"bcrypt":           MakeFipsRestrictedFunc(funcs.BcryptFunc),
 		"can":              tryfunc.CanFunc,
 		"ceil":             stdlib.CeilFunc,
 		"chomp":            stdlib.ChompFunc,
@@ -234,7 +234,7 @@ func baseFunctions(baseDir string) map[string]function.Function {
 		"map":              funcs.MapFunc,
 		"matchkeys":        funcs.MatchkeysFunc,
 		"max":              stdlib.MaxFunc,
-		"md5":              funcs.Md5Func,
+		"md5":              MakeFipsRestrictedFunc(funcs.Md5Func),
 		"merge":            stdlib.MergeFunc,
 		"min":              stdlib.MinFunc,
 		"one":              funcs.OneFunc,
@@ -246,7 +246,7 @@ func baseFunctions(baseDir string) map[string]function.Function {
 		"regexall":         stdlib.RegexAllFunc,
 		"replace":          funcs.ReplaceFunc,
 		"reverse":          stdlib.ReverseListFunc,
-		"rsadecrypt":       funcs.RsaDecryptFunc,
+		"rsadecrypt":       MakeFipsRestrictedFunc(funcs.RsaDecryptFunc),
 		"sensitive":        funcs.SensitiveFunc,
 		"nonsensitive":     funcs.NonsensitiveFunc,
 		"issensitive":      funcs.IssensitiveFunc,
@@ -254,7 +254,7 @@ func baseFunctions(baseDir string) map[string]function.Function {
 		"setproduct":       stdlib.SetProductFunc,
 		"setsubtract":      stdlib.SetSubtractFunc,
 		"setunion":         stdlib.SetUnionFunc,
-		"sha1":             funcs.Sha1Func,
+		"sha1":             MakeFipsRestrictedFunc(funcs.Sha1Func),
 		"sha256":           funcs.Sha256Func,
 		"sha512":           funcs.Sha512Func,
 		"signum":           stdlib.SignumFunc,
@@ -287,7 +287,7 @@ func baseFunctions(baseDir string) map[string]function.Function {
 		"upper":            stdlib.UpperFunc,
 		"urlencode":        funcs.URLEncodeFunc,
 		"uuid":             funcs.UUIDFunc,
-		"uuidv5":           funcs.UUIDV5Func,
+		"uuidv5":           MakeFipsRestrictedFunc(funcs.UUIDV5Func),
 		"values":           stdlib.ValuesFunc,
 		"yamldecode":       ctyyaml.YAMLDecodeFunc,
 		"yamlencode":       ctyyaml.YAMLEncodeFunc,

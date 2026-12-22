@@ -4,6 +4,7 @@
 package funcs
 
 import (
+	"crypto/fips140"
 	"fmt"
 	"testing"
 
@@ -24,6 +25,9 @@ func TestUUID(t *testing.T) {
 }
 
 func TestUUIDV5(t *testing.T) {
+	if fips140.Enabled() {
+		t.Skip("uuidv5 not available under FIPS 140 mode")
+	}
 	tests := []struct {
 		Namespace cty.Value
 		Name      cty.Value
@@ -251,6 +255,9 @@ func TestFileBase64Sha512(t *testing.T) {
 }
 
 func TestBcrypt(t *testing.T) {
+	if fips140.Enabled() {
+		t.Skip("bcrypt not available under FIPS 140 mode")
+	}
 	// single variable test
 	p, err := BcryptFunc.Call([]cty.Value{cty.StringVal("test")})
 	if err != nil {
@@ -281,6 +288,10 @@ func TestBcrypt(t *testing.T) {
 }
 
 func TestMd5(t *testing.T) {
+	if fips140.Enabled() {
+		t.Skip("md5 not available under FIPS 140 mode")
+	}
+
 	tests := []struct {
 		String cty.Value
 		Want   cty.Value
@@ -324,6 +335,10 @@ func TestMd5(t *testing.T) {
 }
 
 func TestFileMD5(t *testing.T) {
+	if fips140.Enabled() {
+		t.Skip("filemd5 not available under FIPS 140 mode")
+	}
+
 	tests := []struct {
 		Path cty.Value
 		Want cty.Value
@@ -369,6 +384,10 @@ func TestFileMD5(t *testing.T) {
 }
 
 func TestRsaDecrypt(t *testing.T) {
+	if fips140.Enabled() {
+		t.Skip("rsadecrypt not available under FIPS 140 mode")
+	}
+
 	tests := []struct {
 		Ciphertext cty.Value
 		Privatekey cty.Value
@@ -448,6 +467,10 @@ func TestRsaDecrypt(t *testing.T) {
 }
 
 func TestSha1(t *testing.T) {
+	if fips140.Enabled() {
+		t.Skip("sha1 not available under FIPS 140 mode")
+	}
+
 	tests := []struct {
 		String cty.Value
 		Want   cty.Value
@@ -481,6 +504,10 @@ func TestSha1(t *testing.T) {
 }
 
 func TestFileSHA1(t *testing.T) {
+	if fips140.Enabled() {
+		t.Skip("filesha1 not available under FIPS 140 mode")
+	}
+
 	tests := []struct {
 		Path cty.Value
 		Want cty.Value
