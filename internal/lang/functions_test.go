@@ -4,6 +4,7 @@
 package lang
 
 import (
+	"crypto/fips140"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -1302,7 +1303,6 @@ func TestFunctions(t *testing.T) {
 
 	for funcName, funcTests := range tests {
 		t.Run(funcName, func(t *testing.T) {
-
 			// prepareScope starts as a no-op, but if a function is marked as
 			// experimental in our experimentalFuncs table above then we'll
 			// reassign this to be a function that activates the appropriate
@@ -1350,6 +1350,10 @@ func TestFunctions(t *testing.T) {
 
 			for _, test := range funcTests {
 				t.Run(test.src, func(t *testing.T) {
+					if fips140.Enabled() && IsFipsRestrictedFunc(funcName) {
+						t.Skipf("function %q not available under FIPS 140 mode", funcName)
+					}
+
 					data := &dataForTests{
 						LocalValues: map[string]cty.Value{
 							"greeting_template": cty.StringVal("Hello, ${name}!"),

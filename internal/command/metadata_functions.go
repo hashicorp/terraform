@@ -4,6 +4,8 @@
 package command
 
 import (
+	"slices"
+
 	"github.com/hashicorp/terraform/internal/command/arguments"
 	"github.com/hashicorp/terraform/internal/command/jsonfunction"
 	"github.com/hashicorp/terraform/internal/lang"
@@ -69,10 +71,8 @@ Usage: terraform [global options] metadata functions -json
 `
 
 func isIgnoredFunction(name string) bool {
-	for _, i := range ignoredFunctions {
-		if i == name {
-			return true
-		}
+	if lang.IsFipsRestrictedFunc(name) {
+		return true
 	}
-	return false
+	return slices.Contains(ignoredFunctions, name)
 }
