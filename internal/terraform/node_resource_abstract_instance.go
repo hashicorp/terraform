@@ -3450,21 +3450,22 @@ func (n *NodeAbstractResourceInstance) invokeActions(ctx EvalContext, repData in
 		}
 
 		invokeDiags := trigger.Invoke(ctx, n.Addr.Resource, callerVal, false)
+		diags = diags.Append(invokeDiags)
 		if invokeDiags.HasErrors() {
 			switch onFailure {
 			case configs.ActionOnFailureHalt:
-				return false, diags.Append(invokeDiags)
+				return false, diags
 			case configs.ActionOnFailureTaint:
 				// We can only taint a newly created resource, because that's
 				// the only action which can be re-done from scratch. Recording
 				// other action events which need to be reinvoked will require
 				// new data to be saved in the state.
-				return event == configs.AfterCreate, diags.Append(invokeDiags)
+				return event == configs.AfterCreate, diags
 			case configs.ActionOnFailureContinue:
 				// The resource still needs to use the usual failure mechanisms
 				// in the graph walk, so in order to continue all diagnostics
 				// must only be warnings.
-				diags = diags.Append(tfdiags.OverrideAll(invokeDiags, tfdiags.Warning, nil))
+				diags = tfdiags.OverrideAll(diags, tfdiags.Warning, nil)
 			default:
 				panic(fmt.Sprintf("unknown on_failure value: %#v\n", onFailure))
 			}

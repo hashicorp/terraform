@@ -1854,6 +1854,44 @@ resource "test_object" "a" {
 				},
 			},
 		},
+
+		// https://github.com/hashicorp/terraform/issues/39643
+		"warning diagnostic is preserved from provider": {
+			module: map[string]string{
+				"main.tf": `
+action "action_example" "hello" {}
+resource "test_object" "a" {
+  lifecycle {
+    action_trigger {
+      events = [after_create]
+      actions = [action.action_example.hello]
+    }
+  }
+}
+`,
+			},
+			events: func(req providers.InvokeActionRequest) []providers.InvokeActionEvent {
+				return []providers.InvokeActionEvent{
+					providers.InvokeActionEvent_Completed{
+						Diagnostics: tfdiags.Diagnostics{
+							tfdiags.Sourceless(
+								tfdiags.Warning,
+								"Warning when invoking action",
+								"Something went wrong, but not wrong enough to be an error!",
+							),
+						},
+					},
+				}
+			},
+			expectInvokeActionCalled: true,
+			expectDiagnostics: func(m *configs.Config) tfdiags.Diagnostics {
+				return tfdiags.Diagnostics{}.Append(&hcl.Diagnostic{
+					Severity: hcl.DiagWarning,
+					Summary:  "Warning when invoking action",
+					Detail:   "Something went wrong, but not wrong enough to be an error!",
+				})
+			},
+		},
 	}
 
 	for name, tc := range tests {
