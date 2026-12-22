@@ -6,11 +6,12 @@ package oss
 import (
 	"fmt"
 	"math/rand"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
-
-	"strings"
 
 	"github.com/aliyun/aliyun-oss-go-sdk/oss"
 	"github.com/aliyun/aliyun-tablestore-go-sdk/tablestore"
@@ -35,6 +36,114 @@ func testACC(t *testing.T) {
 
 func TestBackend_impl(t *testing.T) {
 	var _ backend.Backend = new(Backend)
+}
+
+func TestBackendConfigSignatureV4(t *testing.T) {
+	cases := map[string]struct {
+		securityToken string
+	}{
+		"access key":     {},
+		"security token": {securityToken: "test-security-token"},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			// Keep a security token in the environment from leaking into the
+			// "access key" case.
+			t.Setenv("ALICLOUD_SECURITY_TOKEN", "")
+			t.Setenv("ALIBABA_CLOUD_SECURITY_TOKEN", "")
+
+			headers := make(chan http.Header, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				select {
+				case headers <- r.Header.Clone():
+				default:
+				}
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer server.Close()
+
+			config := map[string]interface{}{
+				"access_key": "test-access-key",
+				"secret_key": "test-secret-key",
+				"region":     "cn-qingdao",
+				"endpoint":   server.URL,
+				"bucket":     "terraform-backend-oss-test",
+			}
+			if tc.securityToken != "" {
+				config["security_token"] = tc.securityToken
+			}
+
+			b := backend.TestBackendConfig(t, New(), backend.TestWrapConfig(config)).(*Backend)
+
+			if got := b.ossClient.Config.AuthVersion; got != oss.AuthV4 {
+				t.Fatalf("wrong OSS signature version: got %q, want %q", got, oss.AuthV4)
+			}
+			if got := b.ossClient.Config.Region; got != "cn-qingdao" {
+				t.Fatalf("wrong OSS signing region: got %q, want %q", got, "cn-qingdao")
+			}
+
+			_, _ = b.ossClient.ListBuckets()
+			var got http.Header
+			select {
+			case got = <-headers:
+			default:
+				t.Fatal("the OSS client sent no request to the test server")
+			}
+
+			authorization := got.Get("Authorization")
+			if !strings.HasPrefix(authorization, "OSS4-HMAC-SHA256 ") {
+				t.Fatalf("wrong OSS authorization scheme: got %q, want OSS4-HMAC-SHA256", authorization)
+			}
+			// The region must be part of the credential scope that was signed,
+			// not just set on the client.
+			if wantScope := "/cn-qingdao/oss/aliyun_v4_request"; !strings.Contains(authorization, wantScope) {
+				t.Fatalf("OSS credential scope does not include the region: got %q, want it to contain %q", authorization, wantScope)
+			}
+			if got := got.Get("X-Oss-Security-Token"); got != tc.securityToken {
+				t.Fatalf("wrong x-oss-security-token header: got %q, want %q", got, tc.securityToken)
+			}
+		})
+	}
+}
+
+func TestBackendConfig_requiresRegion(t *testing.T) {
+	// Remove every other source of a region: the environment variables, a
+	// shared credentials profile with a region_id, and that profile as cached
+	// by an earlier test in this run.
+	for _, name := range []string{
+		"ALICLOUD_REGION", "ALIBABA_CLOUD_REGION", "ALICLOUD_DEFAULT_REGION",
+		"ALICLOUD_PROFILE", "ALIBABA_CLOUD_PROFILE",
+		"ALICLOUD_SHARED_CREDENTIALS_FILE", "ALIBABA_CLOUD_CREDENTIALS_FILE",
+	} {
+		t.Setenv(name, "")
+	}
+	cachedProfile := providerConfig
+	providerConfig = nil
+	t.Cleanup(func() { providerConfig = cachedProfile })
+
+	cfg := hcl2shim.HCL2ValueFromConfigValue(map[string]interface{}{
+		"access_key": "test-access-key",
+		"secret_key": "test-secret-key",
+		// An explicit endpoint, so that the region isn't needed to find one.
+		// Nothing listens here: configure must fail before sending a request.
+		"endpoint": "http://127.0.0.1:1",
+		"bucket":   "terraform-backend-oss-test",
+	})
+
+	b := New()
+	obj, diags := b.PrepareConfig(cfg)
+	if diags.HasErrors() {
+		t.Fatal(diags.ErrWithWarnings())
+	}
+
+	diags = b.Configure(obj)
+	if !diags.HasErrors() {
+		t.Fatal("expected an error when no region is configured")
+	}
+	if got, want := diags.Err().Error(), `the "region" argument is required`; !strings.Contains(got, want) {
+		t.Fatalf("wrong error: got %q, want it to contain %q", got, want)
+	}
 }
 
 func TestBackendConfig(t *testing.T) {

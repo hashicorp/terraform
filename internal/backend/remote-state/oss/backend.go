@@ -318,6 +318,14 @@ func (b *Backend) configure(ctx context.Context) error {
 	region := getBackendConfig("region", "region_id")
 	securityToken := getBackendConfig("security_token", "sts_token")
 
+	// Requests are signed with Signature V4, whose credential scope includes
+	// the bucket region. With an empty region OSS rejects every request with
+	// "Invalid signing region in Authorization header", which doesn't point
+	// at the missing setting, so we fail here with an actionable error instead.
+	if region == "" {
+		return fmt.Errorf(`the "region" argument is required: the OSS backend signs requests with Signature V4, which requires the region of the bucket. Set "region" in the backend configuration, one of the ALICLOUD_REGION, ALIBABA_CLOUD_REGION or ALICLOUD_DEFAULT_REGION environment variables, or "region_id" in the shared credentials profile`)
+	}
+
 	stsEndpoint := d.Get("sts_endpoint").(string)
 	endpoint := d.Get("endpoint").(string)
 	protocol := "https"
@@ -408,7 +416,10 @@ func (b *Backend) configure(ctx context.Context) error {
 		endpoint = fmt.Sprintf("%s://%s", protocol, endpoint)
 	}
 	log.Printf("[DEBUG] Instantiate OSS client using endpoint: %#v", endpoint)
-	var options []oss.ClientOption
+	options := []oss.ClientOption{
+		oss.AuthVersion(oss.AuthV4),
+		oss.Region(region),
+	}
 	if securityToken != "" {
 		options = append(options, oss.SecurityToken(securityToken))
 	}
