@@ -60,6 +60,9 @@ func (m *Meta) stacksCEApply(args *arguments.Apply, destroy bool) int {
 		runner.Mode = stacks.PlanMode_DESTROY
 	}
 
+	ctx, stopWatching := m.stacksCEHandleInterrupts(ctx, view, runner)
+	defer stopWatching()
+
 	if saved != nil {
 		diags = runner.ApplySaved(ctx, saved)
 	} else {
@@ -67,7 +70,7 @@ func (m *Meta) stacksCEApply(args *arguments.Apply, destroy bool) int {
 	}
 	view.Diagnostics(diags)
 	view.ApplySummary()
-	if diags.HasErrors() || view.anyFailed() {
+	if diags.HasErrors() || view.anyFailed() || runner.Stopped() {
 		return 1
 	}
 	return 0

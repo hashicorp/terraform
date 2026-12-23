@@ -6,6 +6,7 @@ package stacksce
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 
 	"github.com/zclconf/go-cty/cty"
 
@@ -84,6 +85,21 @@ type Runner struct {
 
 	locals cty.Value
 	stores map[stackdeploycfg.StoreAddr]map[string]cty.Value
+
+	stopped atomic.Bool
+}
+
+// Stop gracefully stops the run, similar to when an operator cancels an HCPT run.
+// Terraform Core is asked to stop the plan or apply in progress, which still records
+// everything that finished in the deployment's state, and no further plans, prompts,
+// applies or deployments are started.
+func (r *Runner) Stop(ctx context.Context) error {
+	r.stopped.Store(true)
+	return r.Prepared.s.Stop(ctx)
+}
+
+func (r *Runner) Stopped() bool {
+	return r.stopped.Load()
 }
 
 // Init evaluates the parts of the deployment configuration that are shared
@@ -184,6 +200,9 @@ func (r *Runner) PlanAll(ctx context.Context) ([]*PlanResult, tfdiags.Diagnostic
 	var ret []*PlanResult
 	for _, group := range r.Deploy.ResolvedGroups() {
 		for _, deployment := range group.Deployments {
+			if r.Stopped() {
+				return ret, diags
+			}
 			result := r.planDeployment(ctx, group, deployment, 0)
 			r.UI.DeploymentPlanned(group, result, 0)
 			if !result.Errored() {
@@ -257,12 +276,21 @@ func (r *Runner) applyGroup(ctx context.Context, group *stackdeploycfg.Group) tf
 	initialPlans := make(map[string]*PlanResult)
 	if group.EagerPlan {
 		for _, deployment := range group.Deployments {
+			if r.Stopped() {
+				break
+			}
 			initialPlans[deployment] = r.planDeployment(ctx, group, deployment, 0)
 		}
 	}
 
 	failures := 0
 	for i, deployment := range group.Deployments {
+		if r.Stopped() {
+			for _, name := range group.Deployments[i:] {
+				r.UI.DeploymentFinished(name, StatusAbandoned)
+			}
+			break
+		}
 		if group.FailureTolerance != nil && failures > *group.FailureTolerance {
 			remaining := group.Deployments[i:]
 			for _, name := range remaining {
@@ -294,11 +322,16 @@ func (r *Runner) runDeployment(ctx context.Context, group *stackdeploycfg.Group,
 	defer unlock()
 
 	for round := firstRound; ; round++ {
+		if r.Stopped() {
+			return StatusAbandoned, diags
+		}
 		if plan == nil || round > firstRound {
 			plan = r.planDeployment(ctx, group, deployment, round)
 		}
 		r.UI.DeploymentPlanned(group, plan, round)
-		diags = diags.Append(plan.Diagnostics)
+		if r.Stopped() {
+			return StatusAbandoned, diags
+		}
 		if plan.Errored() {
 			return StatusFailed, diags
 		}
@@ -319,6 +352,11 @@ func (r *Runner) runDeployment(ctx context.Context, group *stackdeploycfg.Group,
 			return StatusAbandoned, diags
 		default:
 			ok, moreDiags := r.UI.ConfirmApply(ctx, deployment, round)
+			if r.Stopped() {
+				// Interrupting the prompt also fails it; that's not worth
+				// reporting separately.
+				return StatusAbandoned, diags
+			}
 			diags = diags.Append(moreDiags)
 			if moreDiags.HasErrors() {
 				return StatusFailed, diags
@@ -331,6 +369,9 @@ func (r *Runner) runDeployment(ctx context.Context, group *stackdeploycfg.Group,
 
 		applied, moreDiags := r.applyPlan(ctx, deployment, plan.Plan, round)
 		diags = diags.Append(moreDiags)
+		if r.Stopped() {
+			return StatusAbandoned, diags
+		}
 		if moreDiags.HasErrors() || applied.Diagnostics.HasErrors() {
 			return StatusFailed, diags
 		}
@@ -370,6 +411,10 @@ func (r *Runner) ApplySaved(ctx context.Context, saved *SavedPlan) tfdiags.Diagn
 	}
 
 	for _, d := range saved.Manifest.Deployments {
+		if r.Stopped() {
+			r.UI.DeploymentFinished(d.Name, StatusAbandoned)
+			continue
+		}
 		group := groupOf[d.Name]
 		if group == nil {
 			diags = diags.Append(tfdiags.Sourceless(
@@ -396,6 +441,9 @@ func (r *Runner) applySavedDeployment(ctx context.Context, group *stackdeploycfg
 	applied, moreDiags := r.applyPlan(ctx, deployment, plan, 0)
 	diags = diags.Append(moreDiags)
 	unlock()
+	if r.Stopped() {
+		return StatusAbandoned, diags
+	}
 	if moreDiags.HasErrors() || applied.Diagnostics.HasErrors() {
 		return StatusFailed, diags
 	}
@@ -438,7 +486,6 @@ func (r *Runner) applyPlan(ctx context.Context, deployment string, plan *stacksc
 		},
 		Progress: r.UI,
 	})
-	diags = diags.Append(result.Diagnostics)
 
 	outputs, err := StateOutputs(state)
 	if err != nil {

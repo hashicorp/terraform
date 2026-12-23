@@ -4,6 +4,7 @@
 package command
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -22,28 +23,45 @@ import (
 // "terraform init" for a stack configuration
 func (m *Meta) stacksCEInit(args *arguments.Init) int {
 	view := newStacksCEView(m, args.ViewType == arguments.ViewJSON, args.InputEnabled)
-	ctx := m.CommandContext()
+
+	ctx, done := m.InterruptibleContext(m.CommandContext())
+	defer done()
+	cleanupCtx := context.WithoutCancel(ctx)
+
+	// failed reports diags and returns true if initialization can't
+	// continue, either because of an error or because Terraform was
+	// interrupted.
+	failed := func(diags tfdiags.Diagnostics) bool {
+		if ctx.Err() != nil {
+			view.Diagnostics(tfdiags.Diagnostics{}.Append(tfdiags.Sourceless(
+				tfdiags.Error,
+				"Initialization interrupted",
+				"Terraform was interrupted before it finished initializing this stack configuration. Run \"terraform init\" again to finish.",
+			)))
+			return true
+		}
+		view.Diagnostics(diags)
+		return diags.HasErrors()
+	}
 
 	session, err := stacksce.NewSession(ctx)
 	if err != nil {
-		view.Diagnostics(tfdiags.Diagnostics{}.Append(err))
+		failed(tfdiags.Diagnostics{}.Append(err))
 		return 1
 	}
-	defer session.Close(ctx)
+	defer session.Close(cleanupCtx)
 
 	view.Message("[reset][bold]Initializing stack configuration...")
 	diags := session.BuildSourceBundle(ctx, m.Services, func(source string) {
 		view.Message(fmt.Sprintf("- Fetching %s", source))
 	})
-	view.Diagnostics(diags)
-	if diags.HasErrors() {
+	if failed(diags) {
 		return 1
 	}
 
 	view.Message("[reset][bold]Initializing provider plugins...")
 	installation, diags := stacksCEProviderInstallation()
-	view.Diagnostics(diags)
-	if diags.HasErrors() {
+	if failed(diags) {
 		return 1
 	}
 	diags = session.InstallProviders(ctx, args.Upgrade, installation, stacksce.ProviderEvents{
@@ -54,22 +72,18 @@ func (m *Meta) stacksCEInit(args *arguments.Init) int {
 			view.Message(fmt.Sprintf("- Installing %s v%s...", p.ForDisplay(), version))
 		},
 	})
-	view.Diagnostics(diags)
-	if diags.HasErrors() {
+	if failed(diags) {
 		return 1
 	}
 
 	prepared, diags := session.Prepare(ctx)
-	view.Diagnostics(diags)
-	if diags.HasErrors() {
+	if failed(diags) {
 		return 1
 	}
-	prepared.Close(ctx)
+	prepared.Close(cleanupCtx)
 
 	_, hclDiags := stackdeploycfg.LoadDir(".")
-	diags = tfdiags.Diagnostics{}.Append(hclDiags)
-	view.Diagnostics(diags)
-	if diags.HasErrors() {
+	if failed(tfdiags.Diagnostics{}.Append(hclDiags)) {
 		return 1
 	}
 

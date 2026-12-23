@@ -126,6 +126,13 @@ func (c *Client) Packages() packages.PackagesClient {
 	return packages.NewPackagesClient(c.conn)
 }
 
+// Setup returns a client for the Setup service of the RPC API, which the
+// caller can use to stop long-running operations. The handshake has already
+// been completed on the caller's behalf.
+func (c *Client) Setup() setup.SetupClient {
+	return setup.NewSetupClient(c.conn)
+}
+
 // Stacks returns a client for the Stacks service of the RPC API.
 func (c *Client) Stacks() stacks.StacksClient {
 	return stacks.NewStacksClient(c.conn)

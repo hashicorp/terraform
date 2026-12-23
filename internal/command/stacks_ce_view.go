@@ -815,3 +815,19 @@ func ctyJSON(v cty.Value) []byte {
 	}
 	return src
 }
+
+func (v *stacksCEView) Interrupted() {
+	if v.json {
+		v.emit("stacks_interrupted", "Interrupt received. Gracefully shutting down...", nil)
+		return
+	}
+	v.Message("\n[reset][bold]Interrupt received.[reset]\nPlease wait for Terraform to exit or data loss may occur.\nGracefully shutting down...")
+}
+
+func (v *stacksCEView) FatalInterrupt() {
+	if v.json {
+		v.emit("stacks_fatal_interrupt", "Two interrupts received. Exiting immediately.", nil)
+		return
+	}
+	v.meta.Streams.Eprintln("\nTwo interrupts received. Exiting immediately. Note that data loss may have occurred.")
+}

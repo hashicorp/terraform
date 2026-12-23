@@ -6,6 +6,7 @@ package command
 import (
 	"context"
 	"fmt"
+	"log"
 
 	"github.com/hashicorp/hcl/v2"
 
@@ -165,5 +166,46 @@ func stacksCEPlanMode(mode plans.Mode) stacks.PlanMode {
 		return stacks.PlanMode_REFRESH_ONLY
 	default:
 		return stacks.PlanMode_NORMAL
+	}
+}
+
+// stacksCEHandleInterrupts handles interrupts (Ctrl-C) while a stack is
+// being planned or applied, in the same way as for a workspace: the first
+// interrupt stops the run gracefully, so that Terraform Core finishes or
+// cancels whatever it's doing and every completed change is saved in the
+// deployment's state, and a second interrupt cancels everything immediately,
+// which may lose track of objects that were being created.
+//
+// The returned context is cancelled by a second interrupt, and must be used
+// for the run. The returned function stops watching for interrupts.
+func (m *Meta) stacksCEHandleInterrupts(ctx context.Context, view *stacksCEView, runner *stacksce.Runner) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	if m.ShutdownCh == nil {
+		return ctx, cancel
+	}
+	go func() {
+		select {
+		case <-m.ShutdownCh:
+		case <-done:
+			return
+		}
+		view.Interrupted()
+		// The stop request must not be cancelled by a second interrupt.
+		if err := runner.Stop(context.WithoutCancel(ctx)); err != nil {
+			log.Printf("[ERROR] failed to stop the stack operation: %s", err)
+		}
+
+		select {
+		case <-m.ShutdownCh:
+		case <-done:
+			return
+		}
+		view.FatalInterrupt()
+		cancel()
+	}()
+	return ctx, func() {
+		close(done)
+		cancel()
 	}
 }

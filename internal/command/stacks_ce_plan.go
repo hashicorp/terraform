@@ -36,9 +36,12 @@ func (m *Meta) stacksCEPlan(args *arguments.Plan) int {
 	defer cleanup()
 	runner.Mode = stacksCEPlanMode(args.Operation.PlanMode)
 
+	ctx, stopWatching := m.stacksCEHandleInterrupts(ctx, view, runner)
+	defer stopWatching()
+
 	results, diags := runner.PlanAll(ctx)
 	view.PlanSummary(results)
-	if diags.HasErrors() {
+	if diags.HasErrors() || runner.Stopped() {
 		return 1
 	}
 

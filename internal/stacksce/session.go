@@ -48,6 +48,7 @@ const (
 type Session struct {
 	client *rpcapi.Client
 
+	Setup        setup.SetupClient
 	Dependencies dependencies.DependenciesClient
 	Packages     packages.PackagesClient
 	Stacks       stacks.StacksClient
@@ -61,10 +62,19 @@ func NewSession(ctx context.Context) (*Session, error) {
 	}
 	return &Session{
 		client:       client,
+		Setup:        client.Setup(),
 		Dependencies: client.Dependencies(),
 		Packages:     client.Packages(),
 		Stacks:       client.Stacks(),
 	}, nil
+}
+
+// Stop asks Terraform Core to stop any plan or apply in progress, as tfc-agent
+// does when a run is cancelled. Core cancels the operation and asks providers
+// to stop, but still reports everything that finished before the operation ends.
+func (s *Session) Stop(ctx context.Context) error {
+	_, err := s.Setup.Stop(ctx, &setup.Stop_Request{})
+	return err
 }
 
 // Close shuts down the in-process RPC API server.
