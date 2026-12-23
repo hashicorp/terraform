@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/hashicorp/go-hclog"
+	"github.com/hashicorp/go-plugin"
 )
 
 // This output is shown if a panic happens.
@@ -83,10 +84,21 @@ func PanicHandler() {
 	// without the hard-coded reference to os.Stderr.
 	stderr.Write(debug.Stack())
 
+	// Clean up any running plugin subprocesses before exiting so provider
+	// processes are not orphaned when os.Exit bypasses deferred cleanups.
+	cleanupPluginClients()
+
 	// An exit code of 11 keeps us out of the way of the detailed exitcodes
 	// from plan, and also happens to be the same code as SIGSEGV which is
 	// roughly the same type of condition that causes most panics.
 	os.Exit(11)
+}
+
+func cleanupPluginClients() {
+	defer func() {
+		_ = recover()
+	}()
+	plugin.CleanupClients()
 }
 
 const pluginPanicOutput = `
