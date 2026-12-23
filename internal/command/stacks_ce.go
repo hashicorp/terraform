@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strings"
 
 	"github.com/hashicorp/hcl/v2"
 
@@ -114,7 +115,34 @@ func (m *Meta) stacksCERunner(ctx context.Context, view *stacksCEView, rawVars m
 		cleanup()
 		return nil, nil, diags
 	}
+	diags = diags.Append(stacksCEUndeclaredDeploymentsWarning(deployCfg))
 	return runner, cleanup, diags
+}
+
+// stacksCEUndeclaredDeploymentsWarning warns about deployments that were
+// removed from the deployment configuration while they still had resources.
+// HCPT would destroy them, but for the prototype we will leave them alone.
+func stacksCEUndeclaredDeploymentsWarning(deployCfg *stackdeploycfg.Config) tfdiags.Diagnostics {
+	var diags tfdiags.Diagnostics
+	undeclared, err := stacksce.UndeclaredDeployments(func(name string) bool {
+		_, ok := deployCfg.Deployments[name]
+		return ok
+	})
+	if err != nil {
+		return diags.Append(tfdiags.Sourceless(tfdiags.Warning, "Failed to check for removed deployments", err.Error()))
+	}
+	if len(undeclared) == 0 {
+		return diags
+	}
+	var list strings.Builder
+	for _, d := range undeclared {
+		fmt.Fprintf(&list, "\n  - %s (%d resource instance(s))", d.Name, d.Resources)
+	}
+	return diags.Append(tfdiags.Sourceless(
+		tfdiags.Warning,
+		"Removed deployments still have resources",
+		fmt.Sprintf("These deployments are no longer declared in the deployment configuration, but their state still has resources:%s\n\nHCP Terraform destroys a deployment when its deployment block is removed, but Terraform doesn't when running a stack locally, so this infrastructure still exists. To destroy a deployment, add its deployment block back with destroy = true, run \"terraform apply\", and then remove the block. To stop tracking it without destroying anything, delete its directory under %s.", list.String(), stacksce.StateRootDir),
+	))
 }
 
 // We probably wouldn't want to do exactly this with a real implementation, but to give us some easier ways
@@ -169,15 +197,8 @@ func stacksCEPlanMode(mode plans.Mode) stacks.PlanMode {
 	}
 }
 
-// stacksCEHandleInterrupts handles interrupts (Ctrl-C) while a stack is
-// being planned or applied, in the same way as for a workspace: the first
-// interrupt stops the run gracefully, so that Terraform Core finishes or
-// cancels whatever it's doing and every completed change is saved in the
-// deployment's state, and a second interrupt cancels everything immediately,
-// which may lose track of objects that were being created.
-//
-// The returned context is cancelled by a second interrupt, and must be used
-// for the run. The returned function stops watching for interrupts.
+// stacksCEHandleInterrupts handles interrupts (Ctrl+C) while a stack is
+// being planned or applied, in the same way as for a workspace.
 func (m *Meta) stacksCEHandleInterrupts(ctx context.Context, view *stacksCEView, runner *stacksce.Runner) (context.Context, func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -191,7 +212,6 @@ func (m *Meta) stacksCEHandleInterrupts(ctx context.Context, view *stacksCEView,
 			return
 		}
 		view.Interrupted()
-		// The stop request must not be cancelled by a second interrupt.
 		if err := runner.Stop(context.WithoutCancel(ctx)); err != nil {
 			log.Printf("[ERROR] failed to stop the stack operation: %s", err)
 		}

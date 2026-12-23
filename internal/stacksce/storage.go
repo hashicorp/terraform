@@ -109,6 +109,39 @@ func StateChecksum(deployment string) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
+// UndeclaredDeployment is a deployment that still has resources in its
+// local state but is no longer declared in the deployment configuration.
+type UndeclaredDeployment struct {
+	Name      string
+	Resources int
+}
+
+// UndeclaredDeployments returns the deployments that have resources in their
+// local state but aren't in declared, in name order.
+func UndeclaredDeployments(declared func(name string) bool) ([]UndeclaredDeployment, error) {
+	entries, err := os.ReadDir(StateRootDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var ret []UndeclaredDeployment
+	for _, entry := range entries {
+		if !entry.IsDir() || declared(entry.Name()) {
+			continue
+		}
+		state, err := LoadState(entry.Name())
+		if err != nil {
+			return nil, fmt.Errorf("reading state for deployment %q: %w", entry.Name(), err)
+		}
+		if n := StateResourceCount(state); n > 0 {
+			ret = append(ret, UndeclaredDeployment{Name: entry.Name(), Resources: n})
+		}
+	}
+	return ret, nil
+}
+
 // LockState takes a simple lock on the given deployment's state,
 // returning a function that releases it.
 func LockState(deployment, operation string) (func() error, error) {
