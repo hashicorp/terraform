@@ -41,6 +41,7 @@ type PlanResult struct {
 
 	Changes          stackdeploycfg.ChangeSummary
 	ComponentChanges map[string]stackdeploycfg.ChangeSummary
+	Rendered         *RenderedPlan
 
 	Diagnostics tfdiags.Diagnostics
 }

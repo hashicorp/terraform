@@ -162,6 +162,14 @@ func (v *stacksCEView) PlanStarted(group *stackdeploycfg.Group, deployment strin
 		return
 	}
 
+	msg := fmt.Sprintf("Planning deployment %q", deployment)
+	if round > 0 {
+		msg = fmt.Sprintf("Re-planning deployment %q (re-plan %d)", deployment, round)
+	}
+	v.Message("\n[reset][bold]" + msg + "...")
+}
+
+func (v *stacksCEView) deploymentHeader(group *stackdeploycfg.Group, deployment string, mode stacks.PlanMode, round int) {
 	header := fmt.Sprintf("Deployment: %s", deployment)
 	if !group.Implicit {
 		header += fmt.Sprintf(" (deployment group %q)", group.Name)
@@ -315,7 +323,8 @@ func (v *stacksCEView) ResourceInstanceStatus(deployment string, evt *stacks.Sta
 	}
 }
 
-func (v *stacksCEView) DeploymentPlanned(group *stackdeploycfg.Group, result *stacksce.PlanResult, rendered *stacksce.RenderedPlan, round int) {
+func (v *stacksCEView) DeploymentPlanned(group *stackdeploycfg.Group, result *stacksce.PlanResult, round int) {
+	rendered := result.Rendered
 	v.rememberPlannedActions(result)
 
 	if v.json {
@@ -351,6 +360,9 @@ func (v *stacksCEView) DeploymentPlanned(group *stackdeploycfg.Group, result *st
 		return
 	}
 
+	v.mu.Lock()
+	v.quiet = false
+	v.mu.Unlock()
 	if round > 0 && !result.Errored() && result.Changes.Total == 0 {
 		v.mu.Lock()
 		v.quiet = true
@@ -360,6 +372,7 @@ func (v *stacksCEView) DeploymentPlanned(group *stackdeploycfg.Group, result *st
 		return
 	}
 
+	v.deploymentHeader(group, result.Deployment, result.Plan.PlanMode, round)
 	v.Diagnostics(result.Diagnostics)
 	if rendered == nil {
 		return

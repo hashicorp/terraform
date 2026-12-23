@@ -26,10 +26,8 @@ type UI interface {
 	PlanStarted(group *stackdeploycfg.Group, deployment string, mode stacks.PlanMode, round int)
 	ApplyStarted(deployment string, round int)
 
-	// DeploymentPlanned is called after each plan, with the plan converted
-	// to the JSON plan format used by Terraform's renderer. rendered is nil
-	// if planning failed or the plan couldn't be converted.
-	DeploymentPlanned(group *stackdeploycfg.Group, result *PlanResult, rendered *RenderedPlan, round int)
+	// DeploymentPlanned shows a plan to the operator.
+	DeploymentPlanned(group *stackdeploycfg.Group, result *PlanResult, round int)
 
 	// AutoApproveEvaluated reports the outcome of evaluating the auto-approve
 	// rules for a plan.
@@ -132,22 +130,20 @@ func (r *Runner) modeFor(deployment string) stacks.PlanMode {
 
 // planDeployment loads the deployment's current state and creates a plan
 // for it.
-func (r *Runner) planDeployment(ctx context.Context, group *stackdeploycfg.Group, deployment string, round int) (*PlanResult, *RenderedPlan) {
+func (r *Runner) planDeployment(ctx context.Context, group *stackdeploycfg.Group, deployment string, round int) *PlanResult {
 	r.UI.PlanStarted(group, deployment, r.modeFor(deployment), round)
 	result := &PlanResult{Deployment: deployment}
 	inputs, diags := r.Inputs(deployment)
 	if diags.HasErrors() {
 		result.Diagnostics = diags
 		result.Plan = &stacksce1.StackPlan{FormatVersion: 1}
-		r.UI.DeploymentPlanned(group, result, nil, round)
-		return result, nil
+		return result
 	}
 	state, err := LoadState(deployment)
 	if err != nil {
 		result.Diagnostics = diags.Append(tfdiags.Sourceless(tfdiags.Error, "Failed to read deployment state", err.Error()))
 		result.Plan = &stacksce1.StackPlan{FormatVersion: 1}
-		r.UI.DeploymentPlanned(group, result, nil, round)
-		return result, nil
+		return result
 	}
 
 	result = r.Prepared.Plan(ctx, PlanRequest{
@@ -159,7 +155,6 @@ func (r *Runner) planDeployment(ctx context.Context, group *stackdeploycfg.Group
 	})
 	result.Diagnostics = diags.Append(result.Diagnostics)
 
-	var rendered *RenderedPlan
 	if !result.Errored() {
 		rp, err := r.Prepared.RenderablePlan(ctx, result.Descriptions())
 		if err != nil {
@@ -176,11 +171,10 @@ func (r *Runner) planDeployment(ctx context.Context, group *stackdeploycfg.Group
 					c.Changes = cs
 				}
 			}
-			rendered = rp
+			result.Rendered = rp
 		}
 	}
-	r.UI.DeploymentPlanned(group, result, rendered, round)
-	return result, rendered
+	return result
 }
 
 // PlanAll plans every deployment, group by group, without applying anything.
@@ -190,7 +184,8 @@ func (r *Runner) PlanAll(ctx context.Context) ([]*PlanResult, tfdiags.Diagnostic
 	var ret []*PlanResult
 	for _, group := range r.Deploy.ResolvedGroups() {
 		for _, deployment := range group.Deployments {
-			result, _ := r.planDeployment(ctx, group, deployment, 0)
+			result := r.planDeployment(ctx, group, deployment, 0)
+			r.UI.DeploymentPlanned(group, result, 0)
 			if !result.Errored() {
 				r.evaluateAutoApprove(group, result, 0)
 			}
@@ -257,11 +252,12 @@ func (r *Runner) ApplyAll(ctx context.Context) tfdiags.Diagnostics {
 func (r *Runner) applyGroup(ctx context.Context, group *stackdeploycfg.Group) tfdiags.Diagnostics {
 	var diags tfdiags.Diagnostics
 
+	// With eager planning, similar to HCPT, every deployment in the group
+	// is planned before any is applied, so that problems show up early.
 	initialPlans := make(map[string]*PlanResult)
 	if group.EagerPlan {
 		for _, deployment := range group.Deployments {
-			result, _ := r.planDeployment(ctx, group, deployment, 0)
-			initialPlans[deployment] = result
+			initialPlans[deployment] = r.planDeployment(ctx, group, deployment, 0)
 		}
 	}
 
@@ -299,8 +295,9 @@ func (r *Runner) runDeployment(ctx context.Context, group *stackdeploycfg.Group,
 
 	for round := firstRound; ; round++ {
 		if plan == nil || round > firstRound {
-			plan, _ = r.planDeployment(ctx, group, deployment, round)
+			plan = r.planDeployment(ctx, group, deployment, round)
 		}
+		r.UI.DeploymentPlanned(group, plan, round)
 		diags = diags.Append(plan.Diagnostics)
 		if plan.Errored() {
 			return StatusFailed, diags
