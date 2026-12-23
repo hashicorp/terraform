@@ -27,3 +27,6 @@ coverage.txt
 .vscode/
 .zed/
 .bob/
+
+.terraform
+terraform.tfstacks.d
