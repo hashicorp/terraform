@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'show: do not panic when a resource instance index in the JSON plan cannot be decoded'
+time: 2026-12-24T10:00:00.000000Z
+custom:
+    Issue: "39652"
