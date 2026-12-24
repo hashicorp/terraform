@@ -40,23 +40,31 @@ func (g *marshalGraph) Mermaid(opts *DotOpts) []byte {
 	// Start with the top-level graph
 	g.writeNodes(&b, opts)
 
-	// detect cycle edges
-	cycleEdges := map[string]bool{}
+	// Cycles are strongly connected components: the order of vertices
+	// within a cycle does not follow the direction of the graph edges, so
+	// consecutive pairs cannot be used to identify cycle edges. Instead,
+	// an edge is part of a cycle when both of its endpoints belong to the
+	// same cycle.
+	var cycles []map[string]bool
 	if opts.DrawCycles {
 		for _, c := range g.Cycles {
 			if len(c) < 2 {
 				continue
 			}
-			for i, j := 0, 1; i < len(c); i, j = i+1, j+1 {
-				if j >= len(c) {
-					j = 0
-				}
-				src := c[i]
-				tgt := c[j]
-				key := src.ID + "->" + tgt.ID
-				cycleEdges[key] = true
+			cycle := make(map[string]bool, len(c))
+			for _, v := range c {
+				cycle[v.ID] = true
+			}
+			cycles = append(cycles, cycle)
+		}
+	}
+	inCycle := func(src, tgt string) bool {
+		for _, cycle := range cycles {
+			if cycle[src] && cycle[tgt] {
+				return true
 			}
 		}
+		return false
 	}
 
 	// emit edges in deterministic order
@@ -69,6 +77,7 @@ func (g *marshalGraph) Mermaid(opts *DotOpts) []byte {
 	}
 	sort.Strings(edgeKeys)
 
+	drewCycle := false
 	for _, key := range edgeKeys {
 		e := edgeMap[key]
 		src := g.vertexByID(e.Source)
@@ -80,15 +89,16 @@ func (g *marshalGraph) Mermaid(opts *DotOpts) []byte {
 		b.WriteString(src.ID)
 		b.WriteString(" --> ")
 		b.WriteString(tgt.ID)
-		if cycleEdges[key] {
+		if inCycle(e.Source, e.Target) {
 			// mark with a CSS class we define below
 			b.WriteString(":::cycle")
+			drewCycle = true
 		}
 		b.WriteString("\n")
 	}
 
 	// define cycle class if needed
-	if len(cycleEdges) > 0 {
+	if drewCycle {
 		b.WriteString("classDef cycle stroke:#ff0000,stroke-width:2px;\n")
 	}
 
