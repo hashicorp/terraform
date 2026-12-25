@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/gohcl"
 	"github.com/hashicorp/terraform/internal/configs"
 	"github.com/hashicorp/terraform/internal/configs/configload"
 	"github.com/hashicorp/terraform/internal/copy"
@@ -33,11 +34,10 @@ const initFromModuleRootKeyPrefix = initFromModuleRootCallName + "."
 // DirFromModule populates the given directory (which must exist and be
 // empty) with the contents of the module at the given source address.
 //
-// It does this by installing the given module and all of its descendant
-// modules in a temporary root directory and then copying the installed
-// files into suitable locations. As a consequence, any diagnostics it
-// generates will reveal the location of this temporary directory to the
-// user.
+// It installs the given module and its descendants in a temporary root
+// directory, then copies the installed files into place. If the module requires
+// constant inputs, normal initialization installs its descendants after the
+// copy. Diagnostics can refer to the temporary directory.
 //
 // This rather roundabout installation approach is taken to ensure that
 // installation proceeds in a manner identical to normal module installation.
@@ -172,6 +172,16 @@ func DirFromModule(ctx context.Context, loader *configload.Loader, rootDir, modu
 	initWalker := configs.ModuleWalkerFunc(func(req *configs.ModuleRequest) (*configs.Module, *version.Version, hcl.Diagnostics) {
 		mod, version, moreDiags := walker.LoadModule(req)
 		installDiags = installDiags.Extend(moreDiags)
+		if mod != nil && req.Parent.Path.IsRoot() {
+			for _, v := range mod.Variables {
+				if v.Const && v.Required() {
+					// The synthetic call can't supply root inputs. Treat the
+					// downloaded module as a leaf until init runs in the copy.
+					empty, _ := configs.NewModule(nil, nil)
+					return empty, version, moreDiags
+				}
+			}
+		}
 		return mod, version, moreDiags
 	})
 	_, initDiags := initializer(fakeRootModule, initWalker)
@@ -244,18 +254,13 @@ func DirFromModule(ctx context.Context, loader *configload.Loader, rootDir, modu
 			mod, _ := loader.Parser().LoadConfigDir(rootDir) // ignore diagnostics since we're just doing value-add here anyway
 			if mod != nil {
 				for _, mc := range mod.ModuleCalls {
-					sourceVal, _ := mc.SourceExpr.Value(nil)
-					if !sourceVal.IsKnown() {
-						diags = diags.Append(&hcl.Diagnostic{
-							Severity: hcl.DiagError,
-							Summary:  "Unknown module source",
-							Detail:   "Dynamic module sources cannot be used in conjunction with -from-module",
-							Subject:  mc.SourceExpr.Range().Ptr(),
-						})
-						return diags
+					// Normal initialization can resolve dynamic sources once the
+					// copied module has its root variable values.
+					var sourceRaw string
+					if mc.SourceExpr == nil || gohcl.DecodeExpression(mc.SourceExpr, nil, &sourceRaw).HasErrors() {
+						continue
 					}
 
-					sourceRaw := sourceVal.AsString()
 					if pathTraversesUp(sourceRaw) {
 						packageAddr, givenSubdir := moduleaddrs.SplitPackageSubdir(sourceAddrStr)
 						newSubdir := filepath.Join(givenSubdir, sourceRaw)
