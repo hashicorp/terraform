@@ -1,0 +1,5 @@
+kind: ENHANCEMENTS
+body: Improve plan and apply performance for large configurations with many dependencies between resources.
+time: 2026-12-24T22:19:41.410099-05:00
+custom:
+    Issue: ""

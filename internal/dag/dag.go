@@ -189,25 +189,62 @@ func (g *AcyclicGraph) MatchDescendant(v Vertex, match func(Vertex) bool) bool {
 // same graph with only a single edge between A and B, and a single edge
 // between B and C.
 //
-// The graph must be free of cycles for this operation to behave properly.
-//
-// Complexity: O(V(V+E)), or asymptotically O(VE)
+// The graph must be free of cycles for this operation to behave properly, so an
+// invalid graph is left unchanged.
 func (g *AcyclicGraph) TransitiveReduction() {
-	// For each vertex u in graph g, do a DFS starting from each vertex
-	// v such that the edge (u,v) exists (v is a direct descendant of u).
-	//
-	// For each v-prime reachable from v, remove the edge (u, v-prime).
-	for u := range g.VerticesSeq() {
-		uTargets := g.edgesFrom[u]
+	if err := g.Validate(); err != nil {
+		return
+	}
 
-		g.depthFirstWalk(g.edgesFrom[u], func(v Vertex, d int) error {
-			shared := uTargets.Intersection(g.edgesFrom[v])
-			for vPrime := range shared.All() {
-				g.RemoveEdge(u, vPrime)
+	// Number the vertices in dependency order, so that every edge goes from a
+	// higher number to a lower one.
+	order := g.ReverseTopologicalOrder()
+	index := make(map[Vertex]int, len(order))
+	for i, v := range order {
+		index[v] = i
+	}
+
+	// reduced holds the edges kept for each vertex. A vertex is always reduced
+	// after everything it can reach.
+	reduced := make([][]int, len(order))
+
+	// seen[v] == u means that u has an indirect path to v. Storing u rather than
+	// a bool lets us use one slice for every u without clearing it.
+	seen := make([]int, len(order))
+	for i := range seen {
+		seen[i] = -1
+	}
+
+	for u, source := range order {
+		var targets []int
+		for target := range g.edgesFrom[source].All() {
+			targets = append(targets, index[target])
+		}
+		slices.Sort(targets)
+
+		// markReachable records everything that u can reach through v. Paths
+		// only go down, so there is no need to look below the lowest target.
+		var markReachable func(v int)
+		markReachable = func(v int) {
+			for _, w := range reduced[v] {
+				if w >= targets[0] && seen[w] != u {
+					seen[w] = u
+					markReachable(w)
+				}
 			}
+		}
 
-			return nil
-		})
+		// An indirect path to a target must go through a higher target. Going
+		// from the highest to the lowest means any such path has already been
+		// found when we get to the target, and the direct edge is redundant.
+		for _, v := range slices.Backward(targets) {
+			if seen[v] == u {
+				g.RemoveEdge(source, order[v])
+				continue
+			}
+			reduced[u] = append(reduced[u], v)
+			markReachable(v)
+		}
 	}
 }
 
@@ -301,8 +338,7 @@ func (g *AcyclicGraph) ReverseTopologicalOrder() []Vertex {
 }
 
 func (g *AcyclicGraph) topoOrder(order walkType) []Vertex {
-	// Use a dfs-based sorting algorithm, similar to that used in
-	// TransitiveReduction.
+	// Use a dfs-based sorting algorithm.
 	sorted := make([]Vertex, 0, g.vertices.Len())
 
 	// tmp track the current working node to check for cycles

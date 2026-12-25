@@ -6,7 +6,6 @@ package terraform
 import (
 	"log"
 
-	"github.com/hashicorp/terraform/internal/addrs"
 	"github.com/hashicorp/terraform/internal/configs"
 	"github.com/hashicorp/terraform/internal/dag"
 )
@@ -27,10 +26,31 @@ type ModuleExpansionTransformer struct {
 	Concrete ConcreteModuleNodeFunc
 
 	closers map[string]*nodeCloseModule
+
+	// members holds the vertices which must wait for a module to expand, by
+	// the path of that module.
+	members map[string][]dag.Vertex
 }
 
 func (t *ModuleExpansionTransformer) Transform(g *Graph) error {
 	t.closers = make(map[string]*nodeCloseModule)
+
+	// Index the graph before adding any vertices to it. The expanders and
+	// closers added below use the path of the module they expand, but don't
+	// belong in the index: an expander can't wait for itself, and a closer is
+	// connected to its expander explicitly.
+	t.members = make(map[string][]dag.Vertex)
+	for v := range g.VerticesSeq() {
+		if _, ok := v.(GraphNodeDestroyer); ok {
+			// skip destroyers, as they can only depend on other resources.
+			continue
+		}
+		if pather, ok := v.(GraphNodeModulePath); ok {
+			path := pather.ModulePath().String()
+			t.members[path] = append(t.members[path], v)
+		}
+	}
+
 	// The root module is always a singleton and so does not need expansion
 	// processing, but any descendant modules do. We'll process them
 	// recursively using t.transform.
@@ -72,10 +92,10 @@ func (t *ModuleExpansionTransformer) Transform(g *Graph) error {
 
 	// Modules implicitly depend on their child modules, so connect closers to
 	// other which contain their path.
-	for _, c := range t.closers {
-		for _, d := range t.closers {
-			if len(d.Addr) > len(c.Addr) && c.Addr.Equal(d.Addr[:len(c.Addr)]) {
-				g.Connect(c, d)
+	for _, inner := range t.closers {
+		for _, path := range inner.Addr.Parent().Ancestors() {
+			if outer, ok := t.closers[path.String()]; ok {
+				g.Connect(outer, inner)
 			}
 		}
 	}
@@ -115,28 +135,9 @@ func (t *ModuleExpansionTransformer) transform(g *Graph, c *configs.Config, pare
 	g.Connect(closer, expander)
 	t.closers[c.Path.String()] = closer
 
-	for childV := range g.VerticesSeq() {
-		// don't connect a node to itself
-		if childV == expander {
-			continue
-		}
-
-		var path addrs.Module
-		switch t := childV.(type) {
-		case GraphNodeDestroyer:
-			// skip destroyers, as they can only depend on other resources.
-			continue
-
-		case GraphNodeModulePath:
-			path = t.ModulePath()
-		default:
-			continue
-		}
-
-		if path.Equal(c.Path) {
-			log.Printf("[TRACE] ModuleExpansionTransformer: %s must wait for expansion of %s", childV.Name(), c.Path)
-			g.Connect(childV, expander)
-		}
+	for _, childV := range t.members[c.Path.String()] {
+		log.Printf("[TRACE] ModuleExpansionTransformer: %s must wait for expansion of %s", childV.Name(), c.Path)
+		g.Connect(childV, expander)
 	}
 
 	// Also visit child modules, recursively.
