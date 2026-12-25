@@ -11,6 +11,9 @@ import (
 // within the Graph g. This information is primarily used by this package
 // for cycle detection, but strongly connected components have widespread
 // use.
+//
+// The components are in reverse topological order: each one comes after all of
+// the other components that it has edges to.
 func StronglyConnected(g *Graph) [][]Vertex {
 	acct := sccAcct{
 		NextIndex:   1,

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/hashicorp/terraform/internal/addrs"
 	"github.com/hashicorp/terraform/internal/dag"
 	"github.com/hashicorp/terraform/internal/plans"
@@ -410,6 +412,108 @@ resource "test_resource" "in_modc" {
 }
 
 // This test verifies that edges are created for import references, both in root and child modules.
+func TestAttachDependenciesTransformer(t *testing.T) {
+	// Vertices named "test.*" are resource instances, and anything else is a
+	// vertex which only passes on its dependencies.
+	tests := map[string]struct {
+		edges [][2]string
+		want  map[string][]string
+	}{
+		"indirect dependencies are sorted": {
+			edges: [][2]string{
+				{"test.a", "local.x"},
+				{"local.x", "test.e"},
+				{"local.x", "test.b"},
+				{"test.b", "test.d"},
+				{"test.d", "test.c"},
+			},
+			want: map[string][]string{
+				"test.a": {"test.b", "test.c", "test.d", "test.e"},
+				"test.b": {"test.c", "test.d"},
+				"test.c": {},
+				"test.d": {"test.c"},
+				"test.e": {},
+			},
+		},
+		"instances share a resource": {
+			edges: [][2]string{
+				{"test.a", "test.b[0]"},
+				{"test.a", "test.b[1]"},
+				{"test.b[1]", "test.b[0]"},
+				{"test.b[1]", "test.c"},
+			},
+			want: map[string][]string{
+				"test.a":    {"test.b", "test.c"},
+				"test.b[0]": {},
+				"test.b[1]": {"test.c"},
+				"test.c":    {},
+			},
+		},
+		// A graph can still have a cycle at this point, because targeting may
+		// remove it later.
+		"cycle": {
+			edges: [][2]string{
+				{"test.a", "test.b"},
+				{"test.b", "local.x"},
+				{"local.x", "test.c"},
+				{"test.c", "test.b"},
+				{"test.b", "test.d"},
+				{"test.c", "test.e"},
+				{"test.f", "test.g"},
+			},
+			want: map[string][]string{
+				"test.a": {"test.b", "test.c", "test.d", "test.e"},
+				"test.b": {"test.c", "test.d", "test.e"},
+				"test.c": {"test.b", "test.d", "test.e"},
+				"test.d": {},
+				"test.e": {},
+				"test.f": {"test.g"},
+				"test.g": {},
+			},
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			g := Graph{Path: addrs.RootModuleInstance}
+			vertices := map[string]dag.Vertex{}
+			vertex := func(name string) dag.Vertex {
+				if v, ok := vertices[name]; ok {
+					return v
+				}
+				var v dag.Vertex = &graphNodeRefParentTest{NameValue: name}
+				if strings.HasPrefix(name, "test.") {
+					v = &NodeApplyableResourceInstance{
+						NodeAbstractResourceInstance: NewNodeAbstractResourceInstance(mustResourceInstanceAddr(name)),
+					}
+				}
+				vertices[name] = g.Add(v)
+				return v
+			}
+			for _, edge := range test.edges {
+				g.Connect(vertex(edge[0]), vertex(edge[1]))
+			}
+
+			if err := (&AttachDependenciesTransformer{}).Transform(&g); err != nil {
+				t.Fatal(err)
+			}
+
+			got := map[string][]string{}
+			for name, v := range vertices {
+				if n, ok := v.(*NodeApplyableResourceInstance); ok {
+					got[name] = []string{}
+					for _, dep := range n.Dependencies {
+						got[name] = append(got[name], dep.String())
+					}
+				}
+			}
+			if diff := cmp.Diff(test.want, got); diff != "" {
+				t.Errorf("wrong dependencies\n%s", diff)
+			}
+		})
+	}
+}
+
 func TestReferenceTransformer_import_references(t *testing.T) {
 	cfg := testModuleInline(t, map[string]string{
 		"main.tf": `

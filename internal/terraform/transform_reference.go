@@ -6,7 +6,9 @@ package terraform
 import (
 	"fmt"
 	"log"
-	"sort"
+	"maps"
+	"slices"
+	"strings"
 
 	"github.com/hashicorp/hcl/v2"
 
@@ -258,71 +260,108 @@ type AttachDependenciesTransformer struct {
 }
 
 func (t AttachDependenciesTransformer) Transform(g *Graph) error {
+	// Find the resource that each vertex represents, if any. Multiple instances
+	// of a resource all represent the same one.
+	resources := map[string]addrs.ConfigResource{}
+	vertexNames := map[dag.Vertex]string{}
 	for v := range g.VerticesSeq() {
+		var addr addrs.ConfigResource
+		switch v := v.(type) {
+		case GraphNodeResourceInstance:
+			addr = v.ResourceInstanceAddr().ContainingResource().Config()
+		case GraphNodeConfigResource:
+			addr = v.ResourceAddr()
+		default:
+			continue
+		}
+		name := addr.String()
+		resources[name] = addr
+		vertexNames[v] = name
+	}
+
+	// From here on we refer to each resource by its index in names. Comparing
+	// these is much faster than comparing addresses, and sorts the same way.
+	names := slices.Sorted(maps.Keys(resources))
+	resourceIndex := make(map[dag.Vertex]int, len(vertexNames))
+	for v, name := range vertexNames {
+		resourceIndex[v], _ = slices.BinarySearch(names, name)
+	}
+
+	for v, found := range transitiveResources(g, resourceIndex, len(names)) {
 		attacher, ok := v.(GraphNodeAttachDependencies)
 		if !ok {
 			continue
 		}
 
-		// We'll check if the node is a config resource already, in which case
-		// we want to make sure it is not referencing itself.
-
-		// matchesSelf is a function that returns true if the given address
-		// matches the address of the node itself.
-		matchesSelf := func(addrs.ConfigResource) bool {
-			// Default case is to always return false.
-			return false
-		}
-
-		self, ok := v.(GraphNodeConfigResource)
-		if ok {
-			matchesSelf = func(addr addrs.ConfigResource) bool {
-				// If we know the node is a config resource, we can compare
-				// the addresses directly.
-				return addr.Equal(self.ResourceAddr())
-			}
-		}
-
-		// dedupe addrs when there's multiple instances involved, or
-		// multiple paths in the un-reduced graph
-		depMap := map[string]addrs.ConfigResource{}
-
-		// since we need to type-switch over the nodes anyway, we're going to
-		// insert the address directly into depMap and forget about the returned
-		// set.
-		for d := range g.Ancestors(v).All() {
-			var addr addrs.ConfigResource
-
-			switch d := d.(type) {
-			case GraphNodeResourceInstance:
-				instAddr := d.ResourceInstanceAddr()
-				addr = instAddr.ContainingResource().Config()
-			case GraphNodeConfigResource:
-				addr = d.ResourceAddr()
-			default:
+		self, isResource := resourceIndex[v]
+		deps := make([]addrs.ConfigResource, 0, len(found))
+		depNames := make([]string, 0, len(found))
+		for _, r := range found {
+			// Other instances of the same resource, or a cycle, can make a
+			// resource appear to depend on itself.
+			if isResource && r == self {
 				continue
 			}
-
-			if matchesSelf(addr) {
-				continue
-			}
-
-			depMap[addr.String()] = addr
+			deps = append(deps, resources[names[r]])
+			depNames = append(depNames, names[r])
 		}
 
-		deps := make([]addrs.ConfigResource, 0, len(depMap))
-		for _, d := range depMap {
-			deps = append(deps, d)
-		}
-		sort.Slice(deps, func(i, j int) bool {
-			return deps[i].String() < deps[j].String()
-		})
-
-		log.Printf("[TRACE] AttachDependenciesTransformer: %s depends on %s", v.Name(), deps)
+		// These lists can be very long, so we use the names we already have
+		// rather than formatting every address again.
+		log.Printf("[TRACE] AttachDependenciesTransformer: %s depends on [%s]", v.Name(), strings.Join(depNames, " "))
 		attacher.AttachDependencies(deps)
 	}
 
 	return nil
+}
+
+// transitiveResources returns the resources that each vertex depends on, either
+// directly or through other vertices, as a sorted list of resource indexes.
+//
+// resourceIndex has the index of each vertex which represents a resource, and
+// all of these are lower than resourceCount.
+func transitiveResources(g *Graph, resourceIndex map[dag.Vertex]int, resourceCount int) map[dag.Vertex][]int {
+	result := make(map[dag.Vertex][]int, g.VertexCount())
+
+	// seen[r] == i means that resource r was already found for component i.
+	// Storing i rather than a bool lets us use one slice for every component
+	// without clearing it.
+	seen := make([]int, resourceCount)
+	for r := range seen {
+		seen[r] = -1
+	}
+
+	// Each component is a single vertex, or all the vertices of a cycle, which
+	// have the same result because they all depend on each other. A component
+	// comes after everything it depends on, so we only need to look at direct
+	// dependencies and combine the results that they already have.
+	for i, component := range dag.StronglyConnected(&g.Graph) {
+		var found []int
+		add := func(r int) {
+			if seen[r] != i {
+				seen[r] = i
+				found = append(found, r)
+			}
+		}
+
+		for _, v := range component {
+			for dep := range g.EdgesFrom(v).All() {
+				if r, ok := resourceIndex[dep]; ok {
+					add(r)
+				}
+				for _, r := range result[dep] {
+					add(r)
+				}
+			}
+		}
+
+		slices.Sort(found)
+		for _, v := range component {
+			result[v] = found
+		}
+	}
+
+	return result
 }
 
 func isDependableResource(v dag.Vertex) bool {
