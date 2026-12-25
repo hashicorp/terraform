@@ -371,41 +371,46 @@ func TestInit2_reinitWithDifferentVariable(t *testing.T) {
 }
 
 func TestInit2_fromModuleWithDynamicSource(t *testing.T) {
-	// TODO: -from-module currently errors when the copied configuration
-	// contains a dynamic module source (e.g. "./modules/${var.module_name}").
-	t.Skip("skipping: -from-module errors on dynamic module sources (see TODO in from_module.go)")
+	fromModule := "-from-module=" + testFixturePath(filepath.Join("dynamic-module-sources", "from-module-with-dynamic-source", "source-module"))
 
-	// Create an empty target directory for -from-module to copy into
-	td := t.TempDir()
-	t.Chdir(td)
-
-	view, done := testView(t)
-	c := &InitCommand{
-		Meta: Meta{
-			testingOverrides: metaOverridesForProvider(testProvider()),
-			View:             view,
-		},
+	run := func(t *testing.T, wantCode int, args ...string) string {
+		t.Helper()
+		view, done := testView(t)
+		c := &InitCommand{Meta: Meta{View: view}}
+		code := c.Run(args)
+		output := done(t).All()
+		if code != wantCode {
+			t.Fatalf("init %v returned %d, want %d\n%s", args, code, wantCode, output)
+		}
+		return output
 	}
 
-	// Use -from-module to copy the source module (which has a dynamic source)
-	// into the empty working directory. This should copy the files but the
-	// nested dynamic module won't be resolved by -from-module itself.
-	srcDir := testFixturePath(filepath.Join("dynamic-module-sources", "from-module-with-dynamic-source", "source-module"))
-	args := []string{"-from-module=" + srcDir, "-var", "module_name=test"}
-	code := c.Run(args)
-	testOutput := done(t)
+	t.Run("variable supplied with -from-module", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		output := run(t, 0, fromModule, "-var", "module_name=test")
+		if strings.Contains(output, "Missing required argument") {
+			t.Errorf("unexpected diagnostic for supplied variable:\n%s", output)
+		}
+		manifest, err := modsdir.ReadManifestSnapshotForDir(filepath.Join(".terraform", "modules"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := manifest["example"].SourceAddr; got != "./modules/test" {
+			t.Errorf("installed module source = %q, want ./modules/test", got)
+		}
+	})
 
-	// -from-module should succeed in copying. The dynamic module source
-	// within the copied configuration won't be resolved yet — that requires
-	// a separate init with the variable value.
-	if code != 0 {
-		t.Fatalf("init -from-module failed with exit status %d\nstderr:\n%s\n\nstdout:\n%s", code, testOutput.Stderr(), testOutput.Stdout())
-	}
-
-	// Verify the main.tf was copied
-	if _, err := os.Stat(filepath.Join(td, "main.tf")); os.IsNotExist(err) {
-		t.Fatal("main.tf was not copied from the source module")
-	}
+	t.Run("variable supplied on subsequent init", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		output := run(t, 1, fromModule)
+		if !strings.Contains(output, "No value for required variable") {
+			t.Fatalf("expected a missing root variable diagnostic, got:\n%s", output)
+		}
+		if _, err := os.Stat("main.tf"); err != nil {
+			t.Fatal(err)
+		}
+		run(t, 0, "-var", "module_name=test")
+	})
 }
 
 func TestPlan_dynamicModuleSource(t *testing.T) {
