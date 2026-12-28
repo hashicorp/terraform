@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/apparentlymart/go-versions/versions"
 	"github.com/davecgh/go-spew/spew"
 	"github.com/go-test/deep"
 	"github.com/google/go-cmp/cmp"
@@ -1196,4 +1197,77 @@ func assertResultDeepEqual(t *testing.T, got, want interface{}) bool {
 		return true
 	}
 	return false
+}
+
+func TestModuleVersionMatches(t *testing.T) {
+	tests := []struct {
+		name       string
+		constraint string
+		version    string
+		want       bool
+	}{
+		{"truncated pessimistic allows matching major", "~> 10", "10.0.0", true},
+		{"truncated pessimistic allows minor/patch", "~> 10", "10.10.28", true},
+		{"truncated pessimistic rejects next major", "~> 10", "11.0.0", false},
+		{"truncated pessimistic rejects higher major", "~> 10", "11.10.10", false},
+		{"truncated pessimistic rejects lower major", "~> 10", "9.9.9", false},
+		{"truncated pessimistic zero major allows 0.x", "~> 0", "0.9.9", true},
+		{"truncated pessimistic zero major rejects 1.0", "~> 0", "1.0.0", false},
+		{"truncated pessimistic with exclusion", "~> 10, != 10.10.28", "10.10.28", false},
+		{"truncated pessimistic with exclusion allows other", "~> 10, != 10.10.28", "10.9.0", true},
+		{"truncated pessimistic with upper bound", "~> 10, < 10.5", "10.4.9", true},
+		{"truncated pessimistic with upper bound rejects", "~> 10, < 10.5", "10.5.0", false},
+		{"two-segment pessimistic unchanged", "~> 10.0", "10.10.28", true},
+		{"two-segment pessimistic rejects next major", "~> 10.0", "11.0.0", false},
+		{"exact prerelease matches", "1.2.3-alpha.1", "1.2.3-alpha.1", true},
+		{"exact prerelease rejects other prerelease", "1.2.3-alpha.1", "1.2.3-alpha.2", false},
+		{"range rejects prerelease", ">= 1.0.0", "1.2.3-alpha.1", false},
+		{"build metadata allowed", "~> 10", "10.1.0+build.1", true},
+		{"empty constraint matches", "", "1.2.3", true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var reqConstraints version.Constraints
+			if tc.constraint != "" {
+				var err error
+				reqConstraints, err = version.NewConstraint(tc.constraint)
+				if err != nil {
+					t.Fatalf("unexpected error parsing constraint %q: %s", tc.constraint, err)
+				}
+			}
+			v := version.Must(version.NewVersion(tc.version))
+			if got := moduleVersionMatches(reqConstraints, v); got != tc.want {
+				t.Fatalf("moduleVersionMatches(%q, %q) = %v, want %v", tc.constraint, tc.version, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestParseModuleVersionConstraints_Prerelease(t *testing.T) {
+	reqConstraints, err := version.NewConstraint("0.0.3-alpha.1")
+	if err != nil {
+		t.Fatalf("unexpected error: %s", err)
+	}
+	set, err := parseModuleVersionConstraints(reqConstraints)
+	if err != nil {
+		t.Fatalf("parseModuleVersionConstraints(%q) unexpected error: %s", reqConstraints.String(), err)
+	}
+	for _, tc := range []struct {
+		ver  string
+		want bool
+	}{
+		{"0.0.3-alpha.1", true},
+		{"0.0.3-alpha.2", false},
+		{"0.0.3", false},
+	} {
+		v := version.Must(version.NewVersion(tc.ver))
+		pv, err := versions.ParseVersion(v.String())
+		if err != nil {
+			t.Fatalf("unexpected parse error for %q: %s", tc.ver, err)
+		}
+		if got := set.Has(pv); got != tc.want {
+			t.Fatalf("set.Has(%q) = %v, want %v", tc.ver, got, tc.want)
+		}
+	}
 }

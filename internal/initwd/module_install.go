@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/apparentlymart/go-versions/versions"
+	"github.com/apparentlymart/go-versions/versions/constraints"
 	version "github.com/hashicorp/go-version"
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
@@ -205,7 +206,7 @@ func (i *ModuleInstaller) moduleInstallWalker(ctx context.Context, manifest mods
 				case record.SourceAddr != req.SourceAddr.String():
 					log.Printf("[TRACE] ModuleInstaller: %s source address has changed from %q to %q", key, record.SourceAddr, req.SourceAddr)
 					replace = true
-				case record.Version != nil && !req.VersionConstraint.Required.Check(record.Version):
+				case record.Version != nil && !moduleVersionMatches(req.VersionConstraint.Required, record.Version):
 					log.Printf("[TRACE] ModuleInstaller: %s version %s no longer compatible with constraints %s", key, record.Version, req.VersionConstraint.Required)
 					replace = true
 				}
@@ -471,6 +472,11 @@ func (i *ModuleInstaller) installRegistryModule(ctx context.Context, req *config
 
 	modMeta := resp.Modules[0]
 
+	acceptableVersions, constraintsErr := parseModuleVersionConstraints(req.VersionConstraint.Required)
+	if constraintsErr != nil {
+		log.Printf("[WARN] ModuleInstaller: %s could not parse version constraints (%s) with go-versions: %s", key, req.VersionConstraint.Required.String(), constraintsErr.Error())
+	}
+
 	var latestMatch *version.Version
 	var latestVersion *version.Version
 	for _, mv := range modMeta.Versions {
@@ -488,47 +494,38 @@ func (i *ModuleInstaller) installRegistryModule(ctx context.Context, req *config
 			continue
 		}
 
-		// If we've found a pre-release version then we'll ignore it unless
-		// it was exactly requested.
-		//
-		// The prerelease checking will be handled by a different library for
-		// 2 reasons. First, this other library automatically includes the
-		// "prerelease versions must be exactly requested" behaviour that we are
-		// looking for. Second, this other library is used to handle all version
-		// constraints for the provider logic and this is the first step to
-		// making the module and provider version logic match.
-		if v.Prerelease() != "" {
-			// At this point all versions published by the module with
-			// prerelease metadata will be checked. Users may not have even
-			// requested this prerelease so don't print lots of unnecessary #
-			// warnings.
-			acceptableVersions, err := versions.MeetingConstraintsString(req.VersionConstraint.Required.String())
-			if err != nil {
-				log.Printf("[WARN] ModuleInstaller: %s ignoring %s because the version constraints (%s) could not be parsed: %s", key, v, req.VersionConstraint.Required.String(), err.Error())
-				continue
-			}
-
-			// Validate the version is also readable by the other versions
-			// library.
-			version, err := versions.ParseVersion(v.String())
+		// Use apparentlymart/go-versions (matching provider constraint logic)
+		// so both prerelease exact-matching and truncated pessimistic
+		// constraints like "~> 10" behave consistently across providers and
+		// modules.
+		if constraintsErr == nil {
+			parsedV, err := versions.ParseVersion(v.String())
 			if err != nil {
 				log.Printf("[WARN] ModuleInstaller: %s ignoring %s because the version (%s) reported by the module could not be parsed: %s", key, v, v.String(), err.Error())
 				continue
 			}
 
-			// Finally, check if the prerelease is acceptable to version. As
-			// highlighted previously, we go through all of this because the
-			// apparentlymart/go-versions library handles prerelease constraints
-			// in the apporach we want to.
-			if !acceptableVersions.Has(version) {
+			if v.Prerelease() != "" && !acceptableVersions.Has(parsedV) {
 				log.Printf("[TRACE] ModuleInstaller: %s ignoring %s because it is a pre-release and was not requested exactly", key, v)
 				continue
 			}
 
-			// If we reach here, it means this prerelease version was exactly
-			// requested according to the extra constraints of this library.
-			// We fall through and allow the other library to also validate it
-			// for consistency.
+			if latestVersion == nil || v.GreaterThan(latestVersion) {
+				latestVersion = v
+			}
+
+			if acceptableVersions.Has(parsedV) {
+				if latestMatch == nil || v.GreaterThan(latestMatch) {
+					latestMatch = v
+				}
+			}
+			continue
+		}
+
+		// Fallback if go-versions cannot parse the constraint string.
+		if v.Prerelease() != "" {
+			log.Printf("[TRACE] ModuleInstaller: %s ignoring %s because it is a pre-release and the version constraints could not be parsed", key, v)
+			continue
 		}
 
 		if latestVersion == nil || v.GreaterThan(latestVersion) {
@@ -1002,4 +999,35 @@ func splitAddrSubdir(addr addrs.ModuleSource) (string, string) {
 	default:
 		return addr.String(), ""
 	}
+}
+
+// parseModuleVersionConstraints parses go-version constraints using
+// apparentlymart/go-versions so module constraint evaluation matches provider
+// constraint semantics (including single-segment pessimistic constraints like
+// "~> 10" and exact-match prereleases).
+func parseModuleVersionConstraints(reqConstraints version.Constraints) (versions.Set, error) {
+	spec, err := constraints.ParseRubyStyleMulti(reqConstraints.String())
+	if err != nil {
+		return versions.None, err
+	}
+	return versions.MeetingConstraints(spec), nil
+}
+
+// moduleVersionMatches reports whether v satisfies reqConstraints using
+// apparentlymart/go-versions, falling back to go-version only if the
+// constraint string cannot be parsed by go-versions.
+func moduleVersionMatches(reqConstraints version.Constraints, v *version.Version) bool {
+	if len(reqConstraints) == 0 {
+		return true
+	}
+	acceptableVersions, err := parseModuleVersionConstraints(reqConstraints)
+	if err != nil {
+		log.Printf("[WARN] ModuleInstaller: could not parse version constraints (%s) with go-versions: %s", reqConstraints.String(), err.Error())
+		return reqConstraints.Check(v)
+	}
+	parsedV, err := versions.ParseVersion(v.String())
+	if err != nil {
+		return reqConstraints.Check(v)
+	}
+	return acceptableVersions.Has(parsedV)
 }
