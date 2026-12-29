@@ -387,6 +387,10 @@ var MatchkeysFunc = function.New(&function.Spec{
 		i := 0
 		for it := keys.ElementIterator(); it.Next(); {
 			_, key := it.Element()
+			matched := false
+			// inconclusive records whether the key was compared against an
+			// unknown searchset element, which might turn out to match it.
+			inconclusive := false
 			for iter := searchset.ElementIterator(); iter.Next(); {
 				_, search := iter.Element()
 				eq, err := stdlib.Equal(key, search)
@@ -394,13 +398,22 @@ var MatchkeysFunc = function.New(&function.Spec{
 					return cty.NilVal, err
 				}
 				if !eq.IsKnown() {
-					return cty.ListValEmpty(retType.ElementType()), nil
+					inconclusive = true
+					continue
 				}
 				if eq.True() {
-					v := values.Index(cty.NumberIntVal(int64(i)))
-					output = append(output, v)
+					matched = true
 					break
 				}
+			}
+			if matched {
+				v := values.Index(cty.NumberIntVal(int64(i)))
+				output = append(output, v)
+			} else if inconclusive {
+				// We can't know whether this key's value belongs in the
+				// result until the unknown searchset elements are known, so
+				// the result must be unknown too.
+				return cty.UnknownVal(retType), nil
 			}
 			i++
 		}

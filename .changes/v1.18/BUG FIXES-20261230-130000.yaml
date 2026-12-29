@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: '`matchkeys`: Return an unknown value instead of an empty list when an unknown element in the search set could match a key'
+time: 2026-12-30T13:00:00.000000-05:00
+custom:
+    Issue: ""

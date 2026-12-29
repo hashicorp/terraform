@@ -1162,6 +1162,79 @@ func TestMatchkeys(t *testing.T) {
 			cty.NilVal,
 			true,
 		},
+		// The remaining cases have an unknown element in the searchset. As in
+		// the cases above, the arguments are given in the order values, keys,
+		// searchset.
+		{ // unknown searchset element could match any key
+			cty.ListVal([]cty.Value{
+				cty.StringVal("a"),
+				cty.StringVal("b"),
+			}),
+			cty.ListVal([]cty.Value{
+				cty.StringVal("ref1"),
+				cty.StringVal("ref2"),
+			}),
+			cty.ListVal([]cty.Value{
+				cty.UnknownVal(cty.String),
+			}),
+			cty.UnknownVal(cty.List(cty.String)).RefineNotNull(),
+			false,
+		},
+		{ // a key with no known match might match the unknown element
+			cty.ListVal([]cty.Value{
+				cty.StringVal("v1"),
+			}),
+			cty.ListVal([]cty.Value{
+				cty.StringVal("k1"),
+			}),
+			cty.ListVal([]cty.Value{
+				cty.StringVal("k2"),
+				cty.UnknownVal(cty.String),
+			}),
+			cty.UnknownVal(cty.List(cty.String)).RefineNotNull(),
+			false,
+		},
+		{ // a known match decides the result before the unknown element
+			cty.ListVal([]cty.Value{
+				cty.StringVal("v1"),
+			}),
+			cty.ListVal([]cty.Value{
+				cty.StringVal("k1"),
+			}),
+			cty.ListVal([]cty.Value{
+				cty.StringVal("k1"),
+				cty.UnknownVal(cty.String),
+			}),
+			cty.ListVal([]cty.Value{
+				cty.StringVal("v1"),
+			}),
+			false,
+		},
+		{ // a known match decides the result after the unknown element
+			cty.ListVal([]cty.Value{
+				cty.StringVal("v1"),
+			}),
+			cty.ListVal([]cty.Value{
+				cty.StringVal("k1"),
+			}),
+			cty.ListVal([]cty.Value{
+				cty.UnknownVal(cty.String),
+				cty.StringVal("k1"),
+			}),
+			cty.ListVal([]cty.Value{
+				cty.StringVal("v1"),
+			}),
+			false,
+		},
+		{ // no keys, so the result can't depend on the searchset
+			cty.ListValEmpty(cty.String),
+			cty.ListValEmpty(cty.String),
+			cty.ListVal([]cty.Value{
+				cty.UnknownVal(cty.String),
+			}),
+			cty.ListValEmpty(cty.String),
+			false,
+		},
 	}
 
 	for _, test := range tests {
