@@ -610,7 +610,9 @@ func resourceChangeComment(resource jsonplan.ResourceChange, action plans.Action
 			var index interface{}
 			if resource.Index != nil {
 				if err := json.Unmarshal(resource.Index, &index); err != nil {
-					panic(err)
+					// The plan renderer must not crash on an index it
+					// cannot decode; fall back to the generic comment.
+					index = nil
 				}
 			}
 
