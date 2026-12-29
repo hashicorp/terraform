@@ -45,6 +45,8 @@ var testServerHostCert string
 var testCAPublicKey string
 
 func newMockLineServer(t *testing.T, signer ssh.Signer, pubKey string) string {
+	// TODO: Extract out the entire serverConfig as an argument
+	// to make it clearer what tests are actually testing
 	serverConfig := &ssh.ServerConfig{
 		PasswordCallback:  acceptUserPass("user", "pass"),
 		PublicKeyCallback: acceptPublicKey(pubKey),
@@ -64,6 +66,7 @@ func newMockLineServer(t *testing.T, signer ssh.Signer, pubKey string) string {
 		t.Fatalf("Unable to listen for connection: %s", err)
 	}
 
+	// TODO: ensure closing on t.Cleanup
 	go func() {
 		defer l.Close()
 		c, err := l.Accept()
@@ -141,6 +144,7 @@ func TestNew_Invalid(t *testing.T) {
 	if err == nil {
 		t.Fatal("should have had an error connecting")
 	}
+	// ssh: handshake failed: ssh: unable to authenticate
 }
 
 func TestNew_InvalidHost(t *testing.T) {
@@ -155,6 +159,11 @@ func TestNew_InvalidHost(t *testing.T) {
 	_, err := New(v)
 	if err == nil {
 		t.Fatal("should have had an error creating communicator")
+	}
+	expectedMsg := `"host" is required`
+	if !strings.Contains(err.Error(), expectedMsg) {
+		t.Fatalf("unexpected error: %s\nexpected: %s",
+			err, expectedMsg)
 	}
 }
 
