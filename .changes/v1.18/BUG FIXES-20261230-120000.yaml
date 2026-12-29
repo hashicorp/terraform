@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'core: Fixed a possible crash with "concurrent map read and map write" when planning to delete a resource instance while other module calls are being expanded'
+time: 2026-12-30T12:00:00.000000-05:00
+custom:
+    Issue: ""

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -851,6 +852,40 @@ func mustAbsResourceInstanceAddr(str string) addrs.AbsResourceInstance {
 		panic(fmt.Sprintf("invalid absolute resource instance address: %s", diags.Err()))
 	}
 	return addr
+}
+
+// TestExpanderGetDeepestExistingModuleInstanceConcurrent checks that
+// GetDeepestExistingModuleInstance can run while other graph nodes are
+// registering module expansions. Planning an orphaned resource instance calls
+// it concurrently with sibling module calls being expanded, which write to the
+// same root module maps that it reads from. Run with -race to detect a
+// regression.
+func TestExpanderGetDeepestExistingModuleInstanceConcurrent(t *testing.T) {
+	ex := NewExpander(nil)
+	ex.SetModuleCount(addrs.RootModuleInstance, addrs.ModuleCall{Name: "a"}, 1)
+
+	const siblings = 100
+	orphanAddr := mustModuleInstanceAddr(`module.a[1]`)
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < siblings; i++ {
+			ex.SetModuleCount(addrs.RootModuleInstance, addrs.ModuleCall{Name: fmt.Sprintf("sibling%d", i)}, 1)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < siblings; i++ {
+			got := ex.GetDeepestExistingModuleInstance(orphanAddr)
+			if !got.IsRoot() {
+				t.Errorf("wrong result for %s: got %s, want root module", orphanAddr, got)
+				return
+			}
+		}
+	}()
+	wg.Wait()
 }
 
 func mustModuleAddr(str string) addrs.Module {
