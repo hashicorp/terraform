@@ -6,6 +6,7 @@ package terraform
 import (
 	"log"
 
+	"github.com/hashicorp/terraform/internal/addrs"
 	"github.com/hashicorp/terraform/internal/states"
 )
 
@@ -61,9 +62,16 @@ func (t *AttachStateTransformer) Transform(g *Graph) error {
 			continue
 		}
 
-		// make sure to attach a copy of the state, so instances can modify the
-		// same ResourceState.
-		an.AttachResourceState(rs.DeepCopy())
+		// Attach a copy, so that each node can modify its own state. Nodes only
+		// use their own instance, so we don't copy the other ones: that would
+		// take time quadratic in the number of instances.
+		an.AttachResourceState(&states.Resource{
+			Addr:           rs.Addr,
+			ProviderConfig: rs.ProviderConfig,
+			Instances: map[addrs.InstanceKey]*states.ResourceInstance{
+				addr.Resource.Key: is.DeepCopy(),
+			},
+		})
 	}
 
 	return nil
