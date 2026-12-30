@@ -305,7 +305,15 @@ func (m *Meta) loadBackendConfig(rootDir string) (*configs.Backend, tfdiags.Diag
 // specialized "load..." methods to get a higher-level representation.
 func (m *Meta) loadHCLFile(filename string) (hcl.Body, tfdiags.Diagnostics) {
 	var diags tfdiags.Diagnostics
-	filename = m.normalizePath(filename)
+	m.fixupMissingWorkingDir()
+	if filepath.IsAbs(filename) {
+		filename = filepath.Clean(filename)
+	} else {
+		// Resolve relative paths (such as -backend-config=<file>) against the
+		// working directory without converting explicit absolute paths into
+		// relative paths that can break across symlinks.
+		filename = filepath.Join(m.WorkingDir.RootModuleDir(), filename)
+	}
 
 	loader, err := m.initConfigLoader()
 	if err != nil {

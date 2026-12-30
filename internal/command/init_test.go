@@ -912,6 +912,91 @@ func TestInit_backendConfigFile(t *testing.T) {
 	})
 }
 
+func TestInit_backendConfigFileAbsoluteAndRelativePaths(t *testing.T) {
+	t.Run("absolute-path-not-relativized", func(t *testing.T) {
+		root := t.TempDir()
+		logicalWorkDir := filepath.Join(root, "nested", "logical", "work")
+		if err := os.MkdirAll(logicalWorkDir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		targetDir := filepath.Join(root, "outside")
+		if err := os.MkdirAll(targetDir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		absConfigPath := filepath.Join(targetDir, "backend.tfvars")
+		if err := os.WriteFile(absConfigPath, []byte("path = \"from-abs\"\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+
+		// When the OS working directory and WorkingDir logical depth differ (as happens
+		// when traversing symlinks), relativizing an explicit absolute path via
+		// NormalizePath produces the wrong number of ".." segments and fails to read.
+		t.Chdir(root)
+		c := &InitCommand{
+			Meta: Meta{
+				WorkingDir: workdir.NewDir(logicalWorkDir),
+			},
+		}
+
+		body, diags := c.loadHCLFile(absConfigPath)
+		if diags.HasErrors() {
+			t.Fatalf("expected absolute backend config path %q to load without errors, got: %s", absConfigPath, diags.Err())
+		}
+		if body == nil {
+			t.Fatal("expected non-nil HCL body")
+		}
+
+		loader, err := c.initConfigLoader()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := loader.Parser().Sources()[absConfigPath]; !ok {
+			t.Fatalf("expected parser sources to preserve clean absolute path %q, got keys: %v", absConfigPath, slices.Collect(maps.Keys(loader.Parser().Sources())))
+		}
+	})
+
+	t.Run("relative-path-with-chdir", func(t *testing.T) {
+		td := t.TempDir()
+		testCopyDir(t, testFixturePath("init-backend-config-file"), td)
+		t.Chdir(td)
+
+		view, done := testView(t)
+		c := &InitCommand{
+			Meta: Meta{
+				testingOverrides: metaOverridesForProvider(testProvider()),
+				View:             view,
+			},
+		}
+		if code := c.Run([]string{"-backend-config", "input.config"}); code != 0 {
+			t.Fatalf("bad: \n%s", done(t).All())
+		}
+
+		state := testDataStateRead(t, filepath.Join(DefaultDataDir, DefaultStateFilename))
+		if got, want := normalizeJSON(t, state.Backend.ConfigRaw), `{"path":"hello","workspace_dir":null}`; got != want {
+			t.Errorf("wrong config\ngot:  %s\nwant: %s", got, want)
+		}
+	})
+
+	t.Run("relative-path-uses-working-dir", func(t *testing.T) {
+		td := t.TempDir()
+		testCopyDir(t, testFixturePath("init-backend-config-file"), td)
+		t.Chdir(t.TempDir())
+
+		c := &InitCommand{
+			Meta: Meta{
+				WorkingDir: workdir.NewDir(td),
+			},
+		}
+		body, diags := c.loadHCLFile("input.config")
+		if diags.HasErrors() {
+			t.Fatalf("expected relative backend config path in WorkingDir %q to load without errors, got: %s", td, diags.Err())
+		}
+		if body == nil {
+			t.Fatal("expected non-nil HCL body")
+		}
+	})
+}
+
 func TestInit_backendConfigFilePowershellConfusion(t *testing.T) {
 	// Create a temporary working directory and copy in test fixtures
 	td := t.TempDir()
