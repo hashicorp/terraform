@@ -25,6 +25,13 @@ func StatesMarshalEqual(a, b *states.State) bool {
 		return false
 	}
 
+	// The serialized form has one entry for each resource instance object, so
+	// different numbers of objects can't marshal equal. This avoids serializing
+	// both states in the common case where objects were added or removed.
+	if countInstanceObjects(a) != countInstanceObjects(b) {
+		return false
+	}
+
 	// We write here some temporary files that have no header information
 	// populated, thus ensuring that we're only comparing the state itself
 	// and not any metadata.
@@ -40,4 +47,19 @@ func StatesMarshalEqual(a, b *states.State) bool {
 	}
 
 	return bytes.Equal(aBuf.Bytes(), bBuf.Bytes())
+}
+
+func countInstanceObjects(s *states.State) int {
+	count := 0
+	for _, ms := range s.Modules {
+		for _, rs := range ms.Resources {
+			for _, is := range rs.Instances {
+				if is.HasCurrent() {
+					count++
+				}
+				count += len(is.Deposed)
+			}
+		}
+	}
+	return count
 }
