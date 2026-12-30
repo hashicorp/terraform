@@ -12,7 +12,6 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	version "github.com/hashicorp/go-version"
-	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/terraform/internal/configs"
 	"github.com/hashicorp/terraform/internal/configs/configload"
 	"github.com/hashicorp/terraform/internal/copy"
@@ -411,15 +410,33 @@ func TestDirFromModule_submodulesWithDynamicSources(t *testing.T) {
 	defer cleanup()
 	diags := DirFromModule(context.Background(), loader, dir, modInstallDir, fromModuleDir, nil, testModuleInstallerInitializer(loader), hooks)
 
-	wantDiags := tfdiags.Diagnostics{}.Append(&hcl.Diagnostic{
-		Severity: hcl.DiagError,
-		Summary:  "Unknown module source",
-		Detail:   "Dynamic module sources cannot be used in conjunction with -from-module",
-		Subject: &hcl.Range{
-			Filename: filepath.Join(dir, "main.tf"),
-			Start:    hcl.Pos{Line: 2, Column: 12, Byte: 27},
-			End:      hcl.Pos{Line: 2, Column: 27, Byte: 42},
-		},
-	})
-	tfdiags.AssertDiagnosticsMatch(t, diags, wantDiags)
+	tfdiags.AssertNoDiagnostics(t, diags)
+
+	// The copied root configuration should keep the dynamic module source
+	// unchanged, so a subsequent init can resolve it once the variable value
+	// is known.
+	gotMain, err := os.ReadFile(filepath.Join(dir, "main.tf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantMain := `module "name" {
+  source = "./${var.path}"
+}
+
+variable "path" {
+  type    = string
+  default = "child"
+  const   = true
+}
+`
+	if string(gotMain) != wantMain {
+		t.Fatalf("wrong copied main.tf\ngot:\n%s\nwant:\n%s", gotMain, wantMain)
+	}
+
+	// No child module should have been installed yet, because the dynamic
+	// source could not be resolved.
+	gotChildDir := filepath.Join(dir, ".terraform/modules", "name")
+	if _, err := os.Stat(gotChildDir); !os.IsNotExist(err) {
+		t.Fatalf("child module was installed despite the unresolved dynamic source: %s", gotChildDir)
+	}
 }

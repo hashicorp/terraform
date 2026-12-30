@@ -371,10 +371,6 @@ func TestInit2_reinitWithDifferentVariable(t *testing.T) {
 }
 
 func TestInit2_fromModuleWithDynamicSource(t *testing.T) {
-	// TODO: -from-module currently errors when the copied configuration
-	// contains a dynamic module source (e.g. "./modules/${var.module_name}").
-	t.Skip("skipping: -from-module errors on dynamic module sources (see TODO in from_module.go)")
-
 	// Create an empty target directory for -from-module to copy into
 	td := t.TempDir()
 	t.Chdir(td)
