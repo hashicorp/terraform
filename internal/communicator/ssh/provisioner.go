@@ -326,8 +326,89 @@ type sshClientConfigOpts struct {
 	hostKey     string
 }
 
+// defaultHostKeyAlgorithms mirrors the default host key algorithm
+// preference order of golang.org/x/crypto/ssh, which is used when
+// ClientConfig.HostKeyAlgorithms is empty. It is duplicated here so that
+// hostKeyAlgorithms can promote the configured key's algorithms without
+// dropping any algorithm the default negotiation would have offered.
+var defaultHostKeyAlgorithms = []string{
+	ssh.CertAlgoRSASHA256v01,
+	ssh.CertAlgoRSASHA512v01,
+	ssh.CertAlgoRSAv01,
+	ssh.InsecureCertAlgoDSAv01,
+	ssh.CertAlgoECDSA256v01,
+	ssh.CertAlgoECDSA384v01,
+	ssh.CertAlgoECDSA521v01,
+	ssh.CertAlgoED25519v01,
+	ssh.KeyAlgoECDSA256,
+	ssh.KeyAlgoECDSA384,
+	ssh.KeyAlgoECDSA521,
+	ssh.KeyAlgoRSASHA256,
+	ssh.KeyAlgoRSASHA512,
+	ssh.KeyAlgoRSA,
+	ssh.InsecureKeyAlgoDSA,
+	ssh.KeyAlgoED25519,
+}
+
+// hostKeyAlgorithms returns the host key algorithm preference order to use
+// when a host key is configured: the algorithms matching the configured
+// key's own type are promoted to the front, followed by every remaining
+// default algorithm.
+//
+// Without this, negotiation follows the upstream default order, in which
+// e.g. RSA precedes Ed25519. A host offering several host key algorithms
+// would then present a key of a different type than the configured one,
+// and verification against the configured key would fail with a key
+// mismatch even though the host does hold the configured key.
+//
+// All default algorithms remain acceptable, so a configured key that is
+// used as a certificate authority key still verifies host certificates of
+// other key types: the certificate algorithms are only deprioritized, not
+// removed.
+func hostKeyAlgorithms(key ssh.PublicKey) []string {
+	var preferred []string
+	switch key.Type() {
+	case ssh.KeyAlgoED25519:
+		preferred = []string{ssh.KeyAlgoED25519, ssh.CertAlgoED25519v01}
+	case ssh.KeyAlgoRSA:
+		preferred = []string{
+			ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSA,
+			ssh.CertAlgoRSASHA512v01, ssh.CertAlgoRSASHA256v01, ssh.CertAlgoRSAv01,
+		}
+	case ssh.KeyAlgoECDSA256:
+		preferred = []string{ssh.KeyAlgoECDSA256, ssh.CertAlgoECDSA256v01}
+	case ssh.KeyAlgoECDSA384:
+		preferred = []string{ssh.KeyAlgoECDSA384, ssh.CertAlgoECDSA384v01}
+	case ssh.KeyAlgoECDSA521:
+		preferred = []string{ssh.KeyAlgoECDSA521, ssh.CertAlgoECDSA521v01}
+	case ssh.InsecureKeyAlgoDSA:
+		preferred = []string{ssh.InsecureKeyAlgoDSA, ssh.InsecureCertAlgoDSAv01}
+	default:
+		// Certificates and any other key types: prefer the key's own
+		// algorithm as-is.
+		preferred = []string{key.Type()}
+	}
+
+	seen := make(map[string]bool, len(preferred))
+	algos := make([]string, 0, len(defaultHostKeyAlgorithms)+len(preferred))
+	for _, algo := range preferred {
+		if !seen[algo] {
+			seen[algo] = true
+			algos = append(algos, algo)
+		}
+	}
+	for _, algo := range defaultHostKeyAlgorithms {
+		if !seen[algo] {
+			seen[algo] = true
+			algos = append(algos, algo)
+		}
+	}
+	return algos
+}
+
 func buildSSHClientConfig(opts sshClientConfigOpts) (*ssh.ClientConfig, error) {
 	hkCallback := ssh.InsecureIgnoreHostKey()
+	var hkAlgorithms []string
 
 	if opts.hostKey != "" {
 		// The knownhosts package only takes paths to files, but terraform
@@ -353,11 +434,22 @@ func buildSSHClientConfig(opts sshClientConfigOpts) (*ssh.ClientConfig, error) {
 		if err != nil {
 			return nil, err
 		}
+
+		// Promote the configured key's own algorithms in the negotiation
+		// so that a host offering multiple host key algorithms presents
+		// the key the user configured, rather than whichever key type the
+		// default algorithm order happens to prefer. If the key cannot be
+		// parsed here, knownhosts.New above has already reported the
+		// problem or will fail verification, so leave the default order.
+		if pubKey, _, _, _, err := ssh.ParseAuthorizedKey([]byte(opts.hostKey)); err == nil {
+			hkAlgorithms = hostKeyAlgorithms(pubKey)
+		}
 	}
 
 	conf := &ssh.ClientConfig{
-		HostKeyCallback: hkCallback,
-		User:            opts.user,
+		HostKeyCallback:   hkCallback,
+		HostKeyAlgorithms: hkAlgorithms,
+		User:              opts.user,
 	}
 
 	if opts.privateKey != "" {

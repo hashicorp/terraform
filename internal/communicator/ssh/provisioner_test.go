@@ -4,9 +4,15 @@
 package ssh
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/rsa"
+	"net"
+	"strings"
 	"testing"
 
 	"github.com/zclconf/go-cty/cty"
+	"golang.org/x/crypto/ssh"
 )
 
 func TestProvisioner_connInfo(t *testing.T) {
@@ -226,4 +232,140 @@ func TestProvisioner_invalidPortNumber(t *testing.T) {
 	if got, want := err.Error(), "value must be a whole number, between 0 and 65535 inclusive"; got != want {
 		t.Errorf("unexpected error\n got: %s\nwant: %s", got, want)
 	}
+}
+
+// startMultiKeyServer starts a test SSH server that offers both an RSA and
+// an Ed25519 host key, and returns its address along with both signers.
+func startMultiKeyServer(t *testing.T) (string, ssh.Signer, ssh.Signer) {
+	t.Helper()
+
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("unable to generate RSA key: %s", err)
+	}
+	rsaSigner, err := ssh.NewSignerFromKey(rsaKey)
+	if err != nil {
+		t.Fatalf("unable to create RSA signer: %s", err)
+	}
+
+	_, edKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("unable to generate Ed25519 key: %s", err)
+	}
+	edSigner, err := ssh.NewSignerFromKey(edKey)
+	if err != nil {
+		t.Fatalf("unable to create Ed25519 signer: %s", err)
+	}
+
+	serverConf := &ssh.ServerConfig{
+		PasswordCallback: func(c ssh.ConnMetadata, password []byte) (*ssh.Permissions, error) {
+			return nil, nil
+		},
+	}
+	serverConf.AddHostKey(rsaSigner)
+	serverConf.AddHostKey(edSigner)
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("unable to listen: %s", err)
+	}
+	t.Cleanup(func() { listener.Close() })
+
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				_, chans, reqs, err := ssh.NewServerConn(conn, serverConf)
+				if err != nil {
+					return
+				}
+				go ssh.DiscardRequests(reqs)
+				for ch := range chans {
+					ch.Reject(ssh.UnknownChannelType, "test server accepts no channels")
+				}
+			}(conn)
+		}
+	}()
+
+	return listener.Addr().String(), rsaSigner, edSigner
+}
+
+func TestBuildSSHClientConfig_HostKeyEd25519WithMultiAlgoServer(t *testing.T) {
+	address, _, edSigner := startMultiKeyServer(t)
+
+	// The configured host key is the server's Ed25519 key, but the server
+	// also offers an RSA key, which the default algorithm negotiation in
+	// golang.org/x/crypto/ssh prefers over Ed25519. Verification must
+	// still succeed against the configured key.
+	hostKey := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(edSigner.PublicKey())))
+
+	conf, err := buildSSHClientConfig(sshClientConfigOpts{
+		user:     "user",
+		password: "pass",
+		host:     address,
+		hostKey:  hostKey,
+	})
+	if err != nil {
+		t.Fatalf("unable to build client config: %s", err)
+	}
+
+	client, err := ssh.Dial("tcp", address, conf)
+	if err != nil {
+		t.Fatalf("expected connection to succeed with configured Ed25519 host key, got: %s", err)
+	}
+	client.Close()
+
+	// A different Ed25519 host key must still be rejected.
+	_, otherKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("unable to generate Ed25519 key: %s", err)
+	}
+	otherSigner, err := ssh.NewSignerFromKey(otherKey)
+	if err != nil {
+		t.Fatalf("unable to create Ed25519 signer: %s", err)
+	}
+	wrongKey := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(otherSigner.PublicKey())))
+
+	conf, err = buildSSHClientConfig(sshClientConfigOpts{
+		user:     "user",
+		password: "pass",
+		host:     address,
+		hostKey:  wrongKey,
+	})
+	if err != nil {
+		t.Fatalf("unable to build client config: %s", err)
+	}
+
+	_, err = ssh.Dial("tcp", address, conf)
+	if err == nil || !strings.Contains(err.Error(), "key mismatch") {
+		t.Fatalf("expected host key mismatch, got error: %v", err)
+	}
+}
+
+func TestBuildSSHClientConfig_HostKeyRSAWithMultiAlgoServer(t *testing.T) {
+	address, rsaSigner, _ := startMultiKeyServer(t)
+
+	// The configured host key is the server's RSA key. This already worked
+	// before any algorithm preference was applied and must keep working.
+	hostKey := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(rsaSigner.PublicKey())))
+
+	conf, err := buildSSHClientConfig(sshClientConfigOpts{
+		user:     "user",
+		password: "pass",
+		host:     address,
+		hostKey:  hostKey,
+	})
+	if err != nil {
+		t.Fatalf("unable to build client config: %s", err)
+	}
+
+	client, err := ssh.Dial("tcp", address, conf)
+	if err != nil {
+		t.Fatalf("expected connection to succeed with configured RSA host key, got: %s", err)
+	}
+	client.Close()
 }
