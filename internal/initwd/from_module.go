@@ -246,13 +246,12 @@ func DirFromModule(ctx context.Context, loader *configload.Loader, rootDir, modu
 				for _, mc := range mod.ModuleCalls {
 					sourceVal, _ := mc.SourceExpr.Value(nil)
 					if !sourceVal.IsKnown() {
-						diags = diags.Append(&hcl.Diagnostic{
-							Severity: hcl.DiagError,
-							Summary:  "Unknown module source",
-							Detail:   "Dynamic module sources cannot be used in conjunction with -from-module",
-							Subject:  mc.SourceExpr.Range().Ptr(),
-						})
-						return diags
+						// The source uses variables or other dynamic values
+						// that we can't evaluate here. There's nothing to
+						// sniff for in that case, and the source will be
+						// resolved by a subsequent plain init run with the
+						// user's variable values.
+						continue
 					}
 
 					sourceRaw := sourceVal.AsString()

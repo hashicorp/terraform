@@ -12,7 +12,6 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	version "github.com/hashicorp/go-version"
-	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/terraform/internal/configs"
 	"github.com/hashicorp/terraform/internal/configs/configload"
 	"github.com/hashicorp/terraform/internal/copy"
@@ -411,15 +410,10 @@ func TestDirFromModule_submodulesWithDynamicSources(t *testing.T) {
 	defer cleanup()
 	diags := DirFromModule(context.Background(), loader, dir, modInstallDir, fromModuleDir, nil, testModuleInstallerInitializer(loader), hooks)
 
-	wantDiags := tfdiags.Diagnostics{}.Append(&hcl.Diagnostic{
-		Severity: hcl.DiagError,
-		Summary:  "Unknown module source",
-		Detail:   "Dynamic module sources cannot be used in conjunction with -from-module",
-		Subject: &hcl.Range{
-			Filename: filepath.Join(dir, "main.tf"),
-			Start:    hcl.Pos{Line: 2, Column: 12, Byte: 27},
-			End:      hcl.Pos{Line: 2, Column: 27, Byte: 42},
-		},
-	})
-	tfdiags.AssertDiagnosticsMatch(t, diags, wantDiags)
+	if diags.HasErrors() {
+		t.Fatalf("dynamic child module source should be skipped during -from-module copy, got errors: %s", diags.Err())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "main.tf")); err != nil {
+		t.Fatalf("root module config was not copied: %v", err)
+	}
 }
