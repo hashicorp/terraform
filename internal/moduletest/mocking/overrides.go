@@ -33,24 +33,23 @@ func PackageOverrides(ctx *hcl.EvalContext, run *configs.TestRun, file *configs.
 
 	// helper function to evaluate each override values, returning any error encountered.
 	evalAndPut := func(container addrs.Map[addrs.TargetPattern, *configs.Override], target addrs.TargetPattern, override *configs.Override) tfdiags.Diagnostics {
-
-		override.Values = cty.NilVal
-		if override.RawExpr != nil {
-			values, hclDiags := override.RawExpr.Value(ctx)
+		evaluated := *override
+		evaluated.Values = cty.NilVal
+		if evaluated.RawExpr != nil {
+			values, hclDiags := evaluated.RawExpr.Value(ctx)
 			if values != cty.NilVal && !values.Type().IsObjectType() {
 				diags = diags.Append(&hcl.Diagnostic{
 					Severity: hcl.DiagError,
 					Summary:  "Invalid outputs attribute",
-					Detail:   fmt.Sprintf("%s blocks must specify an outputs attribute that is an object.", override.BlockName),
-					Subject:  override.ValuesRange.Ptr(),
+					Detail:   fmt.Sprintf("%s blocks must specify an outputs attribute that is an object.", evaluated.BlockName),
+					Subject:  evaluated.ValuesRange.Ptr(),
 				})
 				return diags
 			}
-			override.Values = values
+			evaluated.Values = values
 			diags = diags.Append(hclDiags)
 		}
-
-		container.Put(target, override)
+		container.Put(target, &evaluated)
 		return diags
 	}
 
