@@ -4,10 +4,15 @@
 package mocking
 
 import (
+	"fmt"
+	"sync"
 	"testing"
 
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/hashicorp/terraform/internal/addrs"
 	"github.com/hashicorp/terraform/internal/configs"
+	"github.com/zclconf/go-cty/cty"
 )
 
 func TestPackageOverrides(t *testing.T) {
@@ -202,5 +207,76 @@ func TestOverrides_targetPatterns(t *testing.T) {
 		if got := overrides.IsOverridden(inst); got != test.overridden {
 			t.Errorf("%s: IsOverridden returned %t, want %t", test.inst, got, test.overridden)
 		}
+	}
+}
+func TestPackageOverrides_ConcurrentSharedOverride(t *testing.T) {
+	mustTarget := func(s string) addrs.TargetPattern {
+		target, diags := addrs.ParseTargetStr(s)
+		if diags.HasErrors() {
+			t.Fatal(diags.Err())
+		}
+		return target
+	}
+	primaryTarget := mustTarget("test_instance.primary")
+	primary, diags := addrs.ParseAbsResourceInstanceStr("test_instance.primary")
+	if diags.HasErrors() {
+		t.Fatal(diags.Err())
+	}
+	expr, exprDiags := hclsyntax.ParseExpression([]byte("{ id = \"arn:aws:sqs:eu-central-1:000000000000:q\" }"), "test.hcl", hcl.InitialPos)
+	if exprDiags.HasErrors() {
+		t.Fatal(exprDiags)
+	}
+	target := mustTarget("test_instance.primary")
+	shared := &configs.Override{
+		Target:  &target,
+		RawExpr: expr,
+	}
+	file := &configs.TestFile{
+		Overrides: addrs.MakeMap[addrs.TargetPattern, *configs.Override](),
+	}
+	file.Overrides.Put(primaryTarget, shared)
+	run := &configs.TestRun{
+		Overrides: addrs.MakeMap[addrs.TargetPattern, *configs.Override](),
+	}
+	mocks := map[addrs.RootProviderConfig]*configs.MockData{
+		{Provider: addrs.NewDefaultProvider("mock")}: {
+			Overrides: addrs.MakeMap[addrs.TargetPattern, *configs.Override](addrs.MakeMapElem[addrs.TargetPattern, *configs.Override](primaryTarget, shared)),
+		},
+	}
+	provider := addrs.AbsProviderConfig{Provider: addrs.NewDefaultProvider("mock")}
+	const goroutines = 50
+	var wg sync.WaitGroup
+	errs := make(chan string, goroutines)
+	for i := 0; i < goroutines; i++ {
+		wg.Add(1)
+		go func(runID int) {
+			defer wg.Done()
+			overrides, diags := PackageOverrides(&hcl.EvalContext{}, run, file, mocks)
+			if diags.HasErrors() {
+				errs <- fmt.Sprintf("run %d: unexpected diagnostics: %s", runID, diags.Err())
+				return
+			}
+			got, ok := overrides.GetResourceOverride(primary, provider)
+			if !ok {
+				errs <- fmt.Sprintf("run %d: no override found", runID)
+				return
+			}
+			if got.Values == cty.NilVal {
+				errs <- fmt.Sprintf("run %d: override value is NilVal, want the override object", runID)
+				return
+			}
+			id := got.Values.GetAttr("id")
+			if !id.IsKnown() || id.AsString() != "arn:aws:sqs:eu-central-1:000000000000:q" {
+				errs <- fmt.Sprintf("run %d: got id %q, want arn:aws:sqs:eu-central-1:000000000000:q", runID, id.AsString())
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
+	}
+	if shared.Values != cty.NilVal {
+		t.Errorf("shared override was mutated: Values = %#v, want NilVal (unchanged)", shared.Values)
 	}
 }
