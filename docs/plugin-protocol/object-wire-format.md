@@ -54,9 +54,9 @@ MessagePack map that contains one key-value pair per attribute and one
 key-value pair per distinct nested block described in the `Schema.Block` message.
 
 The key-value pairs representing attributes have values based on
-[the `Schema.Attribute` mapping rules](#Schema.Attribute-mapping-rules-for-messagepack).
+[the `Schema.Attribute` mapping rules](#schemaattribute-mapping-rules-for-messagepack).
 The key-value pairs representing nested block types have values based on
-[the `Schema.NestedBlock` mapping rules](#Schema.NestedBlock-mapping-rules-for-messagepack).
+[the `Schema.NestedBlock` mapping rules](#schemanestedblock-mapping-rules-for-messagepack).
 
 ### `Schema.Attribute` Mapping Rules for MessagePack
 
@@ -157,7 +157,7 @@ enumeration.
 
 All `nesting` values cause the individual blocks of a type to be represented
 by applying
-[the `Schema.Block` mapping rules](#Schema.Block-mapping-rules-for-messagepack)
+[the `Schema.Block` mapping rules](#schemablock-mapping-rules-for-messagepack)
 to the block's contents based on the `block` field, producing what we'll call
 a _block value_ in the table below.
 
@@ -203,9 +203,9 @@ JSON object that contains one property per attribute and one property per
 distinct nested block described in the `Schema.Block` message.
 
 The properties representing attributes have property values based on
-[the `Schema.Attribute` mapping rules](#Schema.Attribute-mapping-rules-for-json).
+[the `Schema.Attribute` mapping rules](#schemaattribute-mapping-rules-for-json).
 The properties representing nested block types have property values based on
-[the `Schema.NestedBlock` mapping rules](#Schema.NestedBlock-mapping-rules-for-json).
+[the `Schema.NestedBlock` mapping rules](#schemanestedblock-mapping-rules-for-json).
 
 ### `Schema.Attribute` Mapping Rules for JSON
 
@@ -244,7 +244,7 @@ enumeration.
 
 All `nesting` values cause the individual blocks of a type to be represented
 by applying
-[the `Schema.Block` mapping rules](#Schema.Block-mapping-rules-for-json)
+[the `Schema.Block` mapping rules](#schemablock-mapping-rules-for-json)
 to the block's contents based on the `block` field, producing what we'll call
 a _block value_ in the table below.
 
