@@ -1282,9 +1282,9 @@ func TestFunctions(t *testing.T) {
 		// those functions that do not return consistent values
 		allFunctions := scope.Functions()
 
-		// TODO: we can test the impure functions partially by configuring the scope
-		// with PureOnly: true and then verify that they return unknown values of a
-		// suitable type.
+		// Impure functions are tested separately in
+		// TestImpureFunctionsWithPureOnly, where a PureOnly scope makes them
+		// return unknown values of a suitable type.
 		for _, impureFunc := range impureFunctions {
 			delete(allFunctions, impureFunc)
 		}
@@ -1385,6 +1385,44 @@ func TestFunctions(t *testing.T) {
 						t.Errorf("wrong result\nexpr: %s\ngot:  %#v\nwant: %#v", test.src, got, test.want)
 					}
 				})
+			}
+		})
+	}
+}
+
+func TestImpureFunctionsWithPureOnly(t *testing.T) {
+	for _, name := range impureFunctions {
+		t.Run(name, func(t *testing.T) {
+			src := name + "()"
+			if name == "bcrypt" {
+				src = `bcrypt("example")`
+			}
+
+			scope := &Scope{
+				Data:     &dataForTests{},
+				ParseRef: addrs.ParseRef,
+				BaseDir:  "./testdata/functions-test",
+				PureOnly: true,
+			}
+
+			expr, parseDiags := hclsyntax.ParseExpression([]byte(src), "test.hcl", hcl.Pos{Line: 1, Column: 1})
+			if parseDiags.HasErrors() {
+				for _, diag := range parseDiags {
+					t.Error(diag.Error())
+				}
+				return
+			}
+
+			got, diags := scope.EvalExpr(expr, cty.DynamicPseudoType)
+			if diags.HasErrors() {
+				for _, diag := range diags {
+					t.Errorf("%s: %s", diag.Description().Summary, diag.Description().Detail)
+				}
+				return
+			}
+
+			if got.IsKnown() || got.IsNull() || got.Type() != cty.String {
+				t.Errorf("expected unknown string, got %#v", got)
 			}
 		})
 	}
