@@ -77,10 +77,12 @@ var AllTrueFunc = function.New(&function.Spec{
 	RefineResult: refineNotNull,
 	Impl: func(args []cty.Value, retType cty.Type) (ret cty.Value, err error) {
 		result := cty.True
+		var hasUnknown bool
 		for it := args[0].ElementIterator(); it.Next(); {
 			_, v := it.Element()
 			if !v.IsKnown() {
-				return cty.UnknownVal(cty.Bool), nil
+				hasUnknown = true
+				continue
 			}
 			if v.IsNull() {
 				return cty.False, nil
@@ -89,6 +91,9 @@ var AllTrueFunc = function.New(&function.Spec{
 			if result.False() {
 				return cty.False, nil
 			}
+		}
+		if hasUnknown {
+			return cty.UnknownVal(cty.Bool), nil
 		}
 		return result, nil
 	},

@@ -249,6 +249,22 @@ func TestAllTrue(t *testing.T) {
 			false,
 		},
 		{
+			cty.ListVal([]cty.Value{
+				cty.UnknownVal(cty.Bool),
+				cty.False,
+			}),
+			cty.False,
+			false,
+		},
+		{
+			cty.ListVal([]cty.Value{
+				cty.UnknownVal(cty.Bool),
+				cty.NullVal(cty.Bool),
+			}),
+			cty.False,
+			false,
+		},
+		{
 			cty.UnknownVal(cty.List(cty.Bool)),
 			cty.UnknownVal(cty.Bool).RefineNotNull(),
 			false,
