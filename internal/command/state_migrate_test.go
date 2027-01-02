@@ -212,6 +212,48 @@ func TestStateMigrate_fromStateStoreToStateStore_inSingleProvider(t *testing.T) 
 		}
 	}
 
+	t.Run("destination state is locked", func(t *testing.T) {
+		wd := tempWorkingDirFixture(t, "state-migrate-state-store-to-state-store")
+		t.Chdir(wd.RootModuleDir())
+		b, err := os.ReadFile("source-pss.tfstate")
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := mockPluggableStateStorageProvider(map[string]providers.Schema{
+			"test_src": {Body: &configschema.Block{}},
+			"test_dst": {Body: &configschema.Block{}},
+		})
+		p.MockStates["test_src"]["default"] = b
+		p.LockStateFn = func(req providers.LockStateRequest) (resp providers.LockStateResponse) {
+			if req.TypeName == "test_dst" {
+				resp.Diagnostics = resp.Diagnostics.Append(fmt.Errorf("destination already locked"))
+				return resp
+			}
+			resp.LockId = "source-lock"
+			return resp
+		}
+
+		view, done := testView(t)
+		c := &StateMigrateCommand{Meta: Meta{
+			View:                      view,
+			WorkingDir:                wd,
+			AllowExperimentalFeatures: true,
+			testingOverrides:          metaOverridesForProvider(p),
+			ProviderSource:            newMockProviderSource(t, map[string][]string{"hashicorp/test": {"1.2.3"}}),
+		}}
+		code := c.Run([]string{"-input=false", "-force-copy", "-no-color"})
+		out := done(t)
+		if code != 1 || !strings.Contains(out.Stderr(), "destination already locked") {
+			t.Errorf("expected destination lock failure, got exit %d: %s", code, out.All())
+		}
+		if p.WriteStateBytesCalled {
+			t.Error("wrote state despite destination lock failure")
+		}
+		if got := p.UnlockStateRequest; got.TypeName != "test_src" || got.LockId != "source-lock" {
+			t.Errorf("expected the source lock to be released, got %#v", got)
+		}
+	})
+
 	t.Run("provider is already in the dependency lock file", func(t *testing.T) {
 		wd := tempWorkingDirFixture(t, "state-migrate-state-store-to-state-store")
 		t.Chdir(wd.RootModuleDir())
@@ -470,6 +512,18 @@ func TestStateMigrate_fromStateStoreToStateStore_inDifferentProviders(t *testing
 		destinationProvider.MockStates = testing_provider.MockStateBytes{
 			"test2_dst": map[string][]byte{}, // No existing state in the destination
 		}
+		sourceProvider.LockStateResponse.LockId = "source-lock"
+		destinationProvider.LockStateResponse.LockId = "destination-lock"
+		write := destinationProvider.WriteStateBytesFn
+		destinationProvider.WriteStateBytesFn = func(req providers.WriteStateBytesRequest) providers.WriteStateBytesResponse {
+			if !sourceProvider.LockStateCalled || sourceProvider.UnlockStateCalled {
+				t.Error("source state was not locked during the copy")
+			}
+			if !destinationProvider.LockStateCalled || destinationProvider.UnlockStateCalled {
+				t.Error("destination state was not locked during the copy")
+			}
+			return write(req)
+		}
 		providerSource := newMockProviderSource(t, map[string][]string{
 			"hashicorp/test":  {"1.2.3"},
 			"hashicorp/test2": {"3.2.1"},
@@ -502,6 +556,10 @@ func TestStateMigrate_fromStateStoreToStateStore_inDifferentProviders(t *testing
 		out := done(t)
 		if code != 0 {
 			t.Fatalf("unexpected exit: %d\nstderr: %q", code, out.Stderr())
+		}
+
+		if sourceProvider.UnlockStateRequest.LockId != "source-lock" || destinationProvider.UnlockStateRequest.LockId != "destination-lock" {
+			t.Error("expected both state locks to be released after the copy")
 		}
 
 		// Assert expected human output is made
