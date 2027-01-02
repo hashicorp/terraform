@@ -10,6 +10,7 @@ package clistate
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -152,10 +153,14 @@ func (l *locker) Unlock() tfdiags.Diagnostics {
 	}, l.view.Unlocking)
 
 	if err != nil {
+		msg := fmt.Sprintf(UnlockErrorMessage, err)
+		if !strings.Contains(err.Error(), l.lockID) {
+			msg = fmt.Sprintf("Lock ID: %s\n\n%s", l.lockID, msg)
+		}
 		diags = diags.Append(tfdiags.Sourceless(
 			tfdiags.Error,
 			"Error releasing the state lock",
-			fmt.Sprintf(UnlockErrorMessage, err),
+			msg,
 		))
 	}
 
