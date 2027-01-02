@@ -8937,6 +8937,20 @@ func testSchemaPlus(nesting configschema.NestingMode) *configschema.Block {
 	}
 }
 
+func TestResourceChangeComment_undecodableIndexDoesNotPanic(t *testing.T) {
+	comment := resourceChangeComment(jsonplan.ResourceChange{
+		Address:      "test_instance.example",
+		Mode:         "managed",
+		Type:         "test_instance",
+		Name:         "example",
+		Index:        json.RawMessage("1e999"),
+		ActionReason: jsonplan.ResourceInstanceDeleteBecauseWrongRepetition,
+	}, plans.Delete, "")
+	if comment == "" {
+		t.Fatal("expected a fallback comment")
+	}
+}
+
 func marshalJson(t *testing.T, data interface{}) json.RawMessage {
 	result, err := json.Marshal(data)
 	if err != nil {
