@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'state: preserve imported lineage and serial when writing to an empty remote backend'
+time: 2027-01-02T17:45:00+03:00
+custom:
+    Issue: "39688"

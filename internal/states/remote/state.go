@@ -183,6 +183,11 @@ func (s *State) PersistState(schemas *schemarepo.Schemas) error {
 		}
 		s.serial++
 	} else {
+		// Keep the incoming metadata in case the destination is still empty.
+		// refreshState clears it when no remote snapshot exists.
+		importedLineage := s.lineage
+		importedSerial := s.serial
+
 		// We might be writing a new state altogether, but before we do that
 		// we'll check to make sure there isn't already a snapshot present
 		// that we ought to be updating.
@@ -192,6 +197,12 @@ func (s *State) PersistState(schemas *schemarepo.Schemas) error {
 		}
 		log.Printf("[DEBUG] states/remote: after refresh, state read serial is: %d; serial is: %d", s.readSerial, s.serial)
 		log.Printf("[DEBUG] states/remote: after refresh, state read lineage is: %s; lineage is: %s", s.readLineage, s.lineage)
+		if s.readState == nil && importedLineage != "" {
+			// Preserve metadata from an imported state only if the destination
+			// is still empty after the refresh above.
+			s.lineage = importedLineage
+			s.serial = importedSerial
+		}
 		if s.lineage == "" { // indicates that no state snapshot is present yet
 			lineage, err := uuid.GenerateUUID()
 			if err != nil {
