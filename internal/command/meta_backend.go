@@ -2609,6 +2609,7 @@ func (m *Meta) savedStateStore(sMgr *clistate.LocalState) (backend.Backend, tfdi
 	p, err := backendPluggable.NewPluggable(provider, s.StateStore.Type)
 	if err != nil {
 		diags = diags.Append(err)
+		return nil, diags
 	}
 
 	// Validate and configure the state store
@@ -2617,6 +2618,9 @@ func (m *Meta) savedStateStore(sMgr *clistate.LocalState) (backend.Backend, tfdi
 	// however that old approach is still used with backends for compatibility reasons.
 	_, validateDiags := p.PrepareConfig(stateStoreConfigVal)
 	diags = diags.Append(validateDiags)
+	if validateDiags.HasErrors() {
+		return nil, diags
+	}
 
 	configureDiags := p.Configure(stateStoreConfigVal)
 	diags = diags.Append(configureDiags)
@@ -2851,6 +2855,7 @@ func (m *Meta) stateStoreInitFromConfig(c *configs.StateStore, locks *depsfile.L
 	p, err := backendPluggable.NewPluggable(provider, c.Type)
 	if err != nil {
 		diags = diags.Append(err)
+		return nil, cty.NilVal, cty.NilVal, diags
 	}
 
 	// Validate and configure the state store
@@ -2859,6 +2864,9 @@ func (m *Meta) stateStoreInitFromConfig(c *configs.StateStore, locks *depsfile.L
 	// however that old approach is still used with backends for compatibility reasons.
 	_, validateDiags := p.PrepareConfig(stateStoreConfigVal)
 	diags = diags.Append(validateDiags)
+	if validateDiags.HasErrors() {
+		return nil, cty.NilVal, cty.NilVal, diags
+	}
 
 	configureDiags := p.Configure(stateStoreConfigVal)
 	diags = diags.Append(configureDiags)
