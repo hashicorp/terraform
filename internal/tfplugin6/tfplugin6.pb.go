@@ -1,9 +1,9 @@
 // Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
-// Terraform Plugin RPC protocol version 6.11
+// Terraform Plugin RPC protocol version 6.12
 //
-// This file defines version 6.11 of the RPC protocol. To implement a plugin
+// This file defines version 6.12 of the RPC protocol. To implement a plugin
 // against this protocol, copy this definition into your own codebase and
 // use protoc to generate stubs for your target language.
 //
@@ -7331,11 +7331,17 @@ func (x *LockState_Request) GetOperation() string {
 }
 
 type LockState_Response struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	LockId        string                 `protobuf:"bytes,1,opt,name=lock_id,json=lockId,proto3" json:"lock_id,omitempty"`
-	Diagnostics   []*Diagnostic          `protobuf:"bytes,2,rep,name=diagnostics,proto3" json:"diagnostics,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The ID of the lock acquired by this request, if any.
+	LockId      string        `protobuf:"bytes,1,opt,name=lock_id,json=lockId,proto3" json:"lock_id,omitempty"`
+	Diagnostics []*Diagnostic `protobuf:"bytes,2,rep,name=diagnostics,proto3" json:"diagnostics,omitempty"`
+	// Set only when another client holds the lock and retrying may succeed.
+	// Return the existing lock's ID here, leave lock_id empty, and include
+	// an error diagnostic describing the conflict. Clients that do not
+	// recognize this field must still see a failed lock attempt.
+	ConflictingLockId string `protobuf:"bytes,3,opt,name=conflicting_lock_id,json=conflictingLockId,proto3" json:"conflicting_lock_id,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *LockState_Response) Reset() {
@@ -7380,6 +7386,13 @@ func (x *LockState_Response) GetDiagnostics() []*Diagnostic {
 		return x.Diagnostics
 	}
 	return nil
+}
+
+func (x *LockState_Response) GetConflictingLockId() string {
+	if x != nil {
+		return x.ConflictingLockId
+	}
+	return ""
 }
 
 type UnlockState_Request struct {
@@ -8604,15 +8617,16 @@ const file_tfplugin6_proto_rawDesc = "" +
 	"\n" +
 	"StateRange\x12\x14\n" +
 	"\x05start\x18\x01 \x01(\x03R\x05start\x12\x10\n" +
-	"\x03end\x18\x02 \x01(\x03R\x03end\"\xca\x01\n" +
+	"\x03end\x18\x02 \x01(\x03R\x03end\"\xfb\x01\n" +
 	"\tLockState\x1a_\n" +
 	"\aRequest\x12\x1b\n" +
 	"\ttype_name\x18\x01 \x01(\tR\btypeName\x12\x19\n" +
 	"\bstate_id\x18\x02 \x01(\tR\astateId\x12\x1c\n" +
-	"\toperation\x18\x03 \x01(\tR\toperation\x1a\\\n" +
+	"\toperation\x18\x03 \x01(\tR\toperation\x1a\x8c\x01\n" +
 	"\bResponse\x12\x17\n" +
 	"\alock_id\x18\x01 \x01(\tR\x06lockId\x127\n" +
-	"\vdiagnostics\x18\x02 \x03(\v2\x15.tfplugin6.DiagnosticR\vdiagnostics\"\xae\x01\n" +
+	"\vdiagnostics\x18\x02 \x03(\v2\x15.tfplugin6.DiagnosticR\vdiagnostics\x12.\n" +
+	"\x13conflicting_lock_id\x18\x03 \x01(\tR\x11conflictingLockId\"\xae\x01\n" +
 	"\vUnlockState\x1aZ\n" +
 	"\aRequest\x12\x1b\n" +
 	"\ttype_name\x18\x01 \x01(\tR\btypeName\x12\x19\n" +

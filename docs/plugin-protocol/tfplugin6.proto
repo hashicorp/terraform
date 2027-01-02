@@ -1,9 +1,9 @@
 // Copyright IBM Corp. 2014, 2026
 // SPDX-License-Identifier: MPL-2.0
 
-// Terraform Plugin RPC protocol version 6.11
+// Terraform Plugin RPC protocol version 6.12
 //
-// This file defines version 6.11 of the RPC protocol. To implement a plugin
+// This file defines version 6.12 of the RPC protocol. To implement a plugin
 // against this protocol, copy this definition into your own codebase and
 // use protoc to generate stubs for your target language.
 //
@@ -1003,8 +1003,15 @@ message LockState {
         string operation = 3;
     }
     message Response {
+        // The ID of the lock acquired by this request, if any.
         string lock_id = 1;
         repeated Diagnostic diagnostics = 2;
+
+        // Set only when another client holds the lock and retrying may succeed.
+        // Return the existing lock's ID here, leave lock_id empty, and include
+        // an error diagnostic describing the conflict. Clients that do not
+        // recognize this field must still see a failed lock attempt.
+        string conflicting_lock_id = 3;
     }
 }
 

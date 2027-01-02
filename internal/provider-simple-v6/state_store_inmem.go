@@ -118,19 +118,19 @@ func (m *InMemStoreSingle) WriteStateBytes(req providers.WriteStateBytesRequest)
 func (m *InMemStoreSingle) LockState(req providers.LockStateRequest) providers.LockStateResponse {
 	resp := providers.LockStateResponse{}
 
-	lockIdBytes, err := uuid.GenerateUUID()
+	lockId, err := uuid.GenerateUUID()
 	if err != nil {
 		resp.Diagnostics = resp.Diagnostics.Append(fmt.Errorf("error creating random lock uuid: %w", err))
 		return resp
 	}
 
-	lockId := string(lockIdBytes)
-	returnedLockId, err := m.locks.lock(req.StateId, lockId)
-	if err != nil {
-		resp.Diagnostics = resp.Diagnostics.Append(err)
+	if existing, acquired := m.locks.lock(req.StateId, lockId); !acquired {
+		resp.ConflictingLockId = existing
+		resp.Diagnostics = resp.Diagnostics.Append(fmt.Errorf("state %q is already locked with lock id %q", req.StateId, existing))
+		return resp
 	}
 
-	resp.LockId = string(returnedLockId)
+	resp.LockId = lockId
 	return resp
 }
 
@@ -200,14 +200,12 @@ type lockMap struct {
 	m map[string]string // key=state id, value=lock_id
 }
 
-func (l *lockMap) lock(name string, lockId string) (string, error) {
+func (l *lockMap) lock(name string, lockId string) (existing string, acquired bool) {
 	l.Lock()
 	defer l.Unlock()
 
-	lock, ok := l.m[name]
-	if ok {
-		// Error; lock already exists for that state id
-		return "", fmt.Errorf("state %q is already locked with lock id %q", name, lock)
+	if lock, ok := l.m[name]; ok {
+		return lock, false
 	}
 
 	if l.m == nil {
@@ -216,7 +214,7 @@ func (l *lockMap) lock(name string, lockId string) (string, error) {
 
 	l.m[name] = lockId
 
-	return lockId, nil
+	return "", true
 }
 
 func (l *lockMap) unlock(name, id string) error {

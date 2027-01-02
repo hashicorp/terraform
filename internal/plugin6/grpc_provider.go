@@ -1782,6 +1782,7 @@ func (p *GRPCProvider) LockState(r providers.LockStateRequest) (resp providers.L
 		return resp
 	}
 	resp.LockId = protoResp.LockId
+	resp.ConflictingLockId = protoResp.ConflictingLockId
 	resp.Diagnostics = resp.Diagnostics.Append(convert.ProtoToDiagnostics(protoResp.Diagnostics))
 	return resp
 }

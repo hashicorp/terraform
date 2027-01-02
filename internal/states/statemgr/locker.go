@@ -185,8 +185,14 @@ func (l *LockInfo) Marshal() []byte {
 	return js
 }
 
-// String return a multi-line string representation of LockInfo
+// String formats the available lock information.
 func (l *LockInfo) String() string {
+	// A pluggable state store may report only the conflicting lock ID.
+	// Avoid presenting zero values as metadata about the lock holder.
+	if l.ID != "" && *l == (LockInfo{ID: l.ID}) {
+		return fmt.Sprintf("Lock ID: %s", l.ID)
+	}
+
 	tmpl := `Lock Info:
   ID:        {{.ID}}
   Path:      {{.Path}}

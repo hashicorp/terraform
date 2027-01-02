@@ -1128,8 +1128,9 @@ func (p *provider6) LockState(ctx context.Context, req *tfplugin6.LockState_Requ
 	})
 
 	resp := &tfplugin6.LockState_Response{
-		LockId:      lockResp.LockId,
-		Diagnostics: convert.AppendProtoDiag([]*proto6.Diagnostic{}, lockResp.Diagnostics),
+		LockId:            lockResp.LockId,
+		ConflictingLockId: lockResp.ConflictingLockId,
+		Diagnostics:       convert.AppendProtoDiag([]*proto6.Diagnostic{}, lockResp.Diagnostics),
 	}
 
 	return resp, nil
