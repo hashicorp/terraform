@@ -5,8 +5,11 @@ package remote
 
 import (
 	"bytes"
+	"context"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/terraform/internal/addrs"
@@ -352,6 +355,66 @@ func Test_grpcClient_Lock(t *testing.T) {
 		}
 	})
 
+	conflict := providers.LockStateResponse{
+		ConflictingLockId: "other",
+		Diagnostics:       tfdiags.Diagnostics{tfdiags.Sourceless(tfdiags.Error, "Lock held", "")},
+	}
+	t.Run("lock held until timeout", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			provider := &testing_provider.MockProvider{LockStateResponse: conflict}
+			c := NewRemoteGRPC(provider, typeName, stateId)
+
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			id, err := statemgr.LockWithContext(ctx, c, lockInfo)
+			if ctx.Err() != context.DeadlineExceeded || id != "" {
+				t.Fatalf("expected timeout with the conflicting lock, got ID %q and error %v", id, err)
+			}
+			lockErr, ok := err.(*statemgr.LockError)
+			if !ok || lockErr.Info == nil || lockErr.Info.ID != "other" {
+				t.Fatalf("expected a lock error identifying the holder, got %v", err)
+			}
+			if got, want := err.Error(), "Lock held\nLock ID: other"; got != want {
+				t.Fatalf("got %q, want %q", got, want)
+			}
+		})
+	})
+
+	t.Run("lock released before timeout", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			attempts := 0
+			provider := &testing_provider.MockProvider{
+				LockStateFn: func(providers.LockStateRequest) providers.LockStateResponse {
+					attempts++
+					if attempts == 1 {
+						return conflict
+					}
+					return providers.LockStateResponse{LockId: "ours"}
+				},
+			}
+			c := NewRemoteGRPC(provider, typeName, stateId)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			id, err := statemgr.LockWithContext(ctx, c, lockInfo)
+			if err != nil || id != "ours" {
+				t.Fatalf("expected to acquire the released lock, got ID %q and error %v", id, err)
+			}
+		})
+	})
+
+	t.Run("invalid conflict responses", func(t *testing.T) {
+		for _, resp := range []providers.LockStateResponse{
+			{ConflictingLockId: "other"},
+			{ConflictingLockId: "other", LockId: "ours", Diagnostics: conflict.Diagnostics},
+		} {
+			c := NewRemoteGRPC(&testing_provider.MockProvider{LockStateResponse: resp}, typeName, stateId)
+			id, err := c.Lock(lockInfo)
+			if _, retryable := err.(*statemgr.LockError); retryable || err == nil || id != "" {
+				t.Fatalf("expected non-retryable error for %#v, got ID %q and error %v", resp, id, err)
+			}
+		}
+	})
+
 	t.Run("state manager made using grpcClient returns expected error from Lock method's error diagnostic", func(t *testing.T) {
 		var diags tfdiags.Diagnostics
 		diags = diags.Append(&hcl.Diagnostic{
@@ -384,6 +447,9 @@ func Test_grpcClient_Lock(t *testing.T) {
 			t.Fatal("expected error but got none")
 		}
 		expectedMsg := "error forced from test"
+		if _, ok := err.(*statemgr.LockError); ok {
+			t.Fatal("a provider diagnostic alone must not trigger retries")
+		}
 		if !strings.Contains(err.Error(), expectedMsg) {
 			t.Fatalf("expected error to include %q but got: %s", expectedMsg, err)
 		}

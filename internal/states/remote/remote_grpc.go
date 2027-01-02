@@ -4,6 +4,8 @@
 package remote
 
 import (
+	"errors"
+
 	"github.com/hashicorp/terraform/internal/providers"
 	"github.com/hashicorp/terraform/internal/states/statemgr"
 	"github.com/hashicorp/terraform/internal/tfdiags"
@@ -126,7 +128,20 @@ func (g *grpcClient) Lock(lock *statemgr.LockInfo) (string, error) {
 		Operation: lock.Operation,
 	}
 	resp := g.provider.LockState(req)
-	return resp.LockId, resp.Diagnostics.Err()
+	err := resp.Diagnostics.Err()
+	if resp.ConflictingLockId == "" {
+		return resp.LockId, err
+	}
+	if resp.LockId != "" || err == nil {
+		return "", errors.New("invalid LockState response: a conflicting lock ID requires an error diagnostic and an empty lock ID")
+	}
+
+	// LockWithContext retries only when we can identify the existing lock.
+	// Only return an acquired ID to the caller on success.
+	return "", &statemgr.LockError{
+		Info: &statemgr.LockInfo{ID: resp.ConflictingLockId},
+		Err:  err,
+	}
 }
 
 // Unlock invokes the UnlockState gRPC method in the plugin protocol

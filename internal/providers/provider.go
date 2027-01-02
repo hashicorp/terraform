@@ -941,7 +941,11 @@ type LockStateRequest struct {
 }
 
 type LockStateResponse struct {
+	// LockId identifies the lock acquired by this request.
 	LockId string
+	// ConflictingLockId identifies another client's lock. Set it only with
+	// an error diagnostic when the caller can retry acquiring the lock.
+	ConflictingLockId string
 	// Diagnostics contains any warnings or errors from the method call.
 	Diagnostics tfdiags.Diagnostics
 }

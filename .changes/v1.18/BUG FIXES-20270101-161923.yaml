@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'Pluggable state storage: Honor `-lock-timeout` when the provider reports a conflicting lock ID.'
+time: 2027-01-01T16:19:23-08:00
+custom:
+    Issue: "39684"

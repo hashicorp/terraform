@@ -2520,6 +2520,24 @@ func TestGRPCProvider_ConfigureStateStore_schema_errors(t *testing.T) {
 	})
 }
 
+func TestGRPCProvider_LockState_conflict(t *testing.T) {
+	client := mockProviderClient(t)
+	p := &GRPCProvider{client: client, ctx: t.Context()}
+	client.EXPECT().LockState(gomock.Any(), gomock.Any()).Return(&proto.LockState_Response{
+		ConflictingLockId: "other",
+		Diagnostics: []*proto.Diagnostic{{
+			Severity: proto.Diagnostic_ERROR,
+			Summary:  "Lock held",
+		}},
+	}, nil)
+
+	resp := p.LockState(providers.LockStateRequest{TypeName: "mock_store", StateId: "default"})
+	checkDiagsHasError(t, resp.Diagnostics)
+	if resp.LockId != "" || resp.ConflictingLockId != "other" {
+		t.Fatalf("got acquired ID %q and conflicting ID %q", resp.LockId, resp.ConflictingLockId)
+	}
+}
+
 func TestGRPCProvider_GetStates(t *testing.T) {
 	t.Run("returns expected values", func(t *testing.T) {
 		client := mockProviderClient(t)

@@ -15,7 +15,7 @@ import (
 )
 
 func TestInMemStoreLocked(t *testing.T) {
-	// backend.TestBackendStateLocks assumes the "default" state exists
+	// backend.TestBackendStateForceUnlock assumes the "default" state exists
 	// by default, so we need to make it exist using the method below.
 	provider := ProviderWithInMemDefaultState()
 
@@ -31,7 +31,8 @@ func TestInMemStoreLocked(t *testing.T) {
 	b1 := backend.TestBackendConfig(t, plug1, nil)
 	b2 := backend.TestBackendConfig(t, plug2, nil)
 
-	backend.TestBackendStateLocks(t, b1, b2)
+	// Also check that a second client can identify the holder from a conflict.
+	backend.TestBackendStateForceUnlock(t, b1, b2)
 }
 
 func TestInMemStoreRemoteState(t *testing.T) {
