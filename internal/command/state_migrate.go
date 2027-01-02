@@ -321,6 +321,9 @@ func (c *StateMigrateCommand) Run(rawArgs []string) int {
 
 	// Perform the migration from source to destination
 	view.LogStateMigrationStart(source, destination)
+	// Match init's default and lock both states when a copy is needed.
+	// The -force-copy flag only skips confirmation.
+	c.Meta.stateLock = true
 	err := c.Meta.backendMigrateState(migrateOpts)
 	if err != nil {
 		diags = diags.Append(fmt.Errorf("State migration failed: %w", err))
