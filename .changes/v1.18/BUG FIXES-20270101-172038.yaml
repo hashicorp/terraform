@@ -1,3 +1,5 @@
 kind: BUG FIXES
 body: '`terraform state migrate`: Lock the source and destination when copying state to prevent concurrent writes.'
 time: 2027-01-01T17:20:38-08:00
+custom:
+    Issue: "39687"
